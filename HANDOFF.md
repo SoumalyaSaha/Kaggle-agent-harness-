@@ -194,6 +194,78 @@ Nothing is claimed that was not run.
 - Repo hygiene re-verified: no `artifacts/`, `runs/`, dataset files, or
   traces in this repo; dev artifacts live only in `~/lm-dev-entry`.
 
+## Update — Cost governor proven on a real task; Gemma 2×T4 notebook ready, GGUF missing (2026-12-16, session 6)
+
+### GLM spend discipline (implemented before any further spend)
+
+- **Key rotated again** in WSL `~/.bashrc` (length 73; value nowhere in
+  repo/logs). Affordability (max_tokens=32000 probe): **9090** at rotation
+  → **3355** after fake+kit+eval4 below. Still small: treat every GLM run
+  as budgeted. Rotate again after dev use (keys arrive via chat plaintext);
+  revoke predecessors.
+- **Harness governor** (`LM_*` envs, production defaults in
+  `submission.yaml`, tighter in dev scripts): cumulative input-token cap
+  (`LM_MAX_INPUT_TOKENS`, dev eval 250k / fake 150k / prod 3M) charged from
+  real usage on every call; early-write checkpoint (nudge at turn 6–8 if
+  zero successful write_file/edit_file calls, hard stop at turn 12–16);
+  verify-by checkpoint (nudge if deliverable exists but `verify_ledger`
+  unused by turn 8–12); append-only prefix (compaction may trim old tool
+  results but never replaces turns with summary notes; `cut_unread` remains
+  the context-full fallback); per-run token counters logged at finish
+  (`ledgermesh tokens: input=… output=… cache_read=… turns=… writes=…`).
+  77 unit tests pass.
+- **Per-run GLM token costs (measured):**
+
+  | Run | Input | Output | Time | Score |
+  |---|---:|---:|---:|---|
+  | API probes (sessions 2–3) | ~400 total | ~50 | — | — (≈$0.0003) |
+  | Fake synthetic r2 (partial) | uncaptured (pre-logging) | — | — | — |
+  | Fake synthetic r3 (complete) | uncaptured | — | 12 calls | — |
+  | Fake synthetic r4 (capped) | uncaptured | — | 9 calls | — |
+  | Kit smoke A / MCP A | 2,394 / 3,819 | 46 / 39 | 124 s / 127 s | PASS/PASS |
+  | Kit smoke B / MCP B (governor) | 9,734 / 11,003 | 1,076 / 1,015 | 27 s / 17 s | PASS/PASS |
+  | Eval r1 `data-hall-mep-routing` (unfunded) | 27,952 (20,480 cache) | 934 | 539 s | 0.000 |
+  | Eval r3 (funded, uncapped) | 721,371 (602,304 cache) | 19,856 | 2198 s | 0.000 |
+  | Eval r4 (funded, **capped 250k**) | 282,324 (189,589 cache) | 11,887 | **737 s** | 0.000 |
+
+  Eval r4 forensics: harness counter logged `input=261810 output=11121
+  cache_read=189589 turns=23 writes=6` (logged before the summary call;
+  results.json totals are authoritative). Governor stopped the run at the
+  cap (−62% input tokens, −66% time vs r3) **with a deliverable written**
+  (`solution.py` 2,941 B ≠ template) — still scored 0 (incomplete draft).
+  Budget-stop summary fired as designed. No further GLM evals until the
+  balance is topped up properly (afford 3355 now); gate on/off ablation
+  remains deferred. Full-dev-set GLM cost at r4 rates ≈ 8M input tokens
+  (estimate) — budget accordingly, cache pricing varies.
+
+### Gemma 2×T4 Kaggle tunnel (prepared; blocked on the model file)
+
+- **Kaggle token stored** at WSL `~/.kaggle/access_token` (37 chars,
+  dir 700 / file 600; value never printed/committed). CLI repaired:
+  Kaggle **2.2.5** via `uv tool install kaggle --with six` (first install
+  lacked `six`). `kaggle kernels` subcommands include `logs` (usable
+  while a run is live) and `status`.
+- **Old single-GPU notebook superseded:** `jdcguy/ledgermesh-gemma-server`
+  status = `CANCEL_ACKNOWLEDGED` (no quota held).
+- **Blocker: the 16.8 GB Gemma 4 26B A4B GGUF Q4 file is not on this
+  machine** (searched `D:\models` — only Flint/Inkling/gpt-oss/Qwen
+  GGUFs — Downloads, WSL home/tmp: no Gemma file). No dataset created,
+  nothing pushed, no tunnel yet. Operator: download the file and place
+  it anywhere reachable (e.g. `D:\models\`), then run the resume
+  commands in `kaggle/gemma-2xt4/README.md`.
+- **Ready and committed** (`kaggle/gemma-2xt4/`): `build_notebook.py`
+  (generates the notebook; all 6 code cells pass `py_compile`),
+  `ledgermesh-gemma-2xt4.ipynb` (finds GGUF under `/kaggle/input`,
+  installs llama-cpp-python CUDA, loads `n_gpu_layers=-1` across
+  `CUDA_VISIBLE_DEVICES=0,1` on `GPU_T4_X2`, stdlib OpenAI-compatible
+  server with streaming, Cloudflare quick tunnel, self-test + 55 min
+  keep-alive), `kernel-metadata.json` (`GPU_T4_X2`, internet on, private,
+  dataset `jdcguy/ledgermesh-gemma-4-26b-q4a`), `dataset-metadata.json`
+  (private; license field is a CLI-validity placeholder — correct to
+  Gemma terms before any sharing). **2×T4 is mandatory:** 16.8 GB weights
+  + KV cache exceed one 16 GB T4. Tunnel auth: none (dev-only, short-lived;
+  treat URL as a secret, never commit it).
+
 ## Repositories
 
 - This repo: `https://github.com/SoumalyaSaha/Kaggle-agent-harness-`,

@@ -25,3 +25,8 @@ install: >-
 serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
   LEDGERMESH_DONE_GATE: "hard"
+  LM_MAX_INPUT_TOKENS: "3000000"
+  LM_EARLY_WRITE_TURNS: "8"
+  LM_STOP_NO_WRITE_TURNS: "16"
+  LM_VERIFY_BY_TURNS: "12"
+  LM_APPEND_ONLY_PREFIX: "1"

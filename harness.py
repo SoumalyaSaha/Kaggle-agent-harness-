@@ -78,6 +78,17 @@ MAX_TOOLS = 128
 KEEP_RECENT_RESULTS = 12
 FINISH_MARGIN_SEC = 180
 RETRY_WAITS = (5, 15, 30, 60, 120)
+# LedgerMesh cost governor (env-tunable; dev runs set tighter values).
+# Measured motivation: an uncapped GLM run burned 721k input tokens
+# without ever writing the deliverable. Caps bound that failure mode:
+# a first deliverable must exist within a few turns, verify_ledger must
+# run early, and cumulative input tokens stop the run outright.
+LM_MAX_INPUT_TOKENS = int(os.environ.get("LM_MAX_INPUT_TOKENS", "3000000"))
+LM_EARLY_WRITE_TURNS = int(os.environ.get("LM_EARLY_WRITE_TURNS", "8"))
+LM_STOP_NO_WRITE_TURNS = int(os.environ.get("LM_STOP_NO_WRITE_TURNS", "16"))
+LM_VERIFY_BY_TURNS = int(os.environ.get("LM_VERIFY_BY_TURNS", "12"))
+LM_APPEND_ONLY_PREFIX = os.environ.get(
+    "LM_APPEND_ONLY_PREFIX", "1") not in ("0", "off", "false", "")
 # How endpoints word an error saying the conversation no longer fits (xAI's:
 # "maximum prompt length is N but the request contains M tokens"). OpenAI's
 # error for too many tools ("'tools': array too long") does not match.
@@ -170,7 +181,11 @@ converts (for example kip/ft, kPa, Btu/h, degF) and flags disagreements. \
 For workbooks, report computed cells as cells entries (file, sheet, cell, \
 kind formula/value/input, text, expect_formula) so hardcoded values in \
 formula cells and broken references are flagged; mark sheets complete \
-only when you reported every cell on them.
+only when you reported every cell on them. Write each deliverable \
+early: a first COMPLETE version (skeleton with your best current numbers) \
+to its final path within the first few turns, call verify_ledger as soon \
+as it exists, then improve in place. Exploration without a written \
+deliverable wastes the run and may be stopped at a checkpoint.
 
 When the work is done, answer without calling a tool: a short summary of what you delivered (the path of each file) \
 and the key results. That answer is graded together with your files."""
@@ -866,6 +881,14 @@ class Agent:
     # already shown to the model, so each distinct failure warns once.
     self._ledger_blockers = ""
     self._ledger_called = False
+    # Cost-governor counters (see _checkpoint/_over_budget).
+    self._turns = 0
+    self._writes = 0
+    self._tok_in = 0
+    self._tok_out = 0
+    self._tok_cache = 0
+    self._nudge_write_done = False
+    self._nudge_verify_done = False
     self._gate_warned: set[str] = set()
     self._gate_on = os.environ.get("LEDGERMESH_DONE_GATE", "hard") != "off"
 
@@ -901,6 +924,50 @@ class Agent:
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
         return await self.finish("Time is almost up.")
+      # LedgerMesh cost governor: hard input-token cap, then early-
+      # deliverable / early-verify checkpoints (measured failure mode:
+      # long exploration with no deliverable written and no verify run).
+      if self._over_budget():
+        await self.session.log(
+            f"ledgermesh: input-token budget {LM_MAX_INPUT_TOKENS}"
+            f" exceeded ({self._tok_in}); stopping"
+        )
+        return await self.finish(
+            "Input-token budget reached; stopping to cap cost."
+        )
+      action = self._checkpoint()
+      if action == "stop":
+        await self.session.log(
+            f"ledgermesh: no deliverable written by turn {self._turns};"
+            " stopping to cap cost"
+        )
+        return await self.finish(
+            "No deliverable was written by the checkpoint; stopping"
+            " to cap cost."
+        )
+      if action == "nudge_write":
+        self.messages.append({
+            "role": "user",
+            "content": (
+                "LedgerMesh checkpoint: you have not written any"
+                " deliverable file yet. Stop exploring and write a"
+                " first COMPLETE version of each deliverable to its"
+                " final path NOW (a skeleton with your best current"
+                " numbers is fine), then call verify_ledger, then keep"
+                " improving it in place."
+            ),
+        })
+      elif action == "nudge_verify":
+        self.messages.append({
+            "role": "user",
+            "content": (
+                "LedgerMesh checkpoint: a deliverable exists but"
+                " verify_ledger has not been called yet. Call it now"
+                " with your ledger (mentions for quantities appearing"
+                " in multiple files, plus every hard constraint), fix"
+                " what it reports, then continue."
+            ),
+        })
       try:
         reply = await self.complete(head=head)
       except OutOfTime:
@@ -910,6 +977,7 @@ class Agent:
       # what it streamed is the answer if the summary call fails too
       except CutOff:
         return await self.finish("Time is almost up.")
+      self._turns += 1
       arguments = [parse_arguments(call) for call in reply.calls.values()]
       if reply.text or reply.calls:
         # A turn with neither (its output went to hidden reasoning, or a content
@@ -956,6 +1024,7 @@ class Agent:
                 f" {blockers[:300]}"
             )
             continue
+          await self._log_tokens()
           return text or self.session.final_message
         nudges += 1  # only consecutive empty turns end the run
         self.messages.append({
@@ -996,6 +1065,7 @@ class Agent:
     Returns:
       The final summary text, falling back to `self.session.final_message`.
     """
+    await self._log_tokens()
     self.messages.append({
         "role": "user",
         "content": (
@@ -1618,6 +1688,17 @@ class Agent:
       self.prompt_tokens = self.estimate_prompt_tokens()
       return
     self.prompt_tokens = reply.usage.prompt_tokens or 0
+    cached = (
+        getattr(
+            getattr(reply.usage, "prompt_tokens_details", None),
+            "cached_tokens",
+            0,
+        )
+        or 0
+    )
+    self._add_usage(
+        self.prompt_tokens, reply.usage.completion_tokens or 0, cached
+    )
     await self.report(reply)
 
   async def report(self, reply: Reply) -> None:
@@ -1637,6 +1718,56 @@ class Agent:
     )
     await self.session.usage(
         MODEL, usage.prompt_tokens or 0, usage.completion_tokens or 0, cached
+    )
+
+  def _add_usage(self, prompt: int, completion: int, cached: int) -> None:
+    """Accumulates cumulative token usage for the cost governor.
+
+    Args:
+      prompt: Prompt tokens for one call.
+      completion: Completion tokens for one call.
+      cached: Cache-read prompt tokens within `prompt`.
+    """
+    self._tok_in += int(prompt or 0)
+    self._tok_out += int(completion or 0)
+    self._tok_cache += int(cached or 0)
+
+  def _over_budget(self) -> bool:
+    """Returns True when cumulative input tokens exceed the run cap."""
+    return LM_MAX_INPUT_TOKENS > 0 and self._tok_in > LM_MAX_INPUT_TOKENS
+
+  def _checkpoint(self) -> str:
+    """Returns the cost-governor action due at this turn, or "".
+
+    Actions: "stop" (no deliverable written by the hard turn limit),
+    "nudge_write" (no write yet past the early-write turn, once),
+    "nudge_verify" (deliverable exists but verify_ledger has not run
+    by the verify turn, once). Writes count successful write_file /
+    edit_file calls only (bash redirections are not detectable here).
+    """
+    if self._writes == 0:
+      if self._turns >= LM_STOP_NO_WRITE_TURNS:
+        return "stop"
+      if self._turns >= LM_EARLY_WRITE_TURNS and not self._nudge_write_done:
+        self._nudge_write_done = True
+        return "nudge_write"
+      return ""
+    if (
+        not self._ledger_called
+        and self._turns >= LM_VERIFY_BY_TURNS
+        and not self._nudge_verify_done
+    ):
+      self._nudge_verify_done = True
+      return "nudge_verify"
+    return ""
+
+  async def _log_tokens(self) -> None:
+    """Logs cumulative per-run token cost counters to the session."""
+    await self.session.log(
+        "ledgermesh tokens:"
+        f" input={self._tok_in} output={self._tok_out}"
+        f" cache_read={self._tok_cache} turns={self._turns}"
+        f" writes={self._writes}"
     )
 
   def _gate_blockers(self) -> str:
@@ -1733,11 +1864,14 @@ class Agent:
           "write_file": self.write_file,
           "edit_file": self.edit_file,
       }.get(name)
-      return (
-          clip(await handler(**args))
-          if handler
-          else f"error: there is no tool named {name}"
-      )
+      if not handler:
+        return f"error: there is no tool named {name}"
+      result = clip(await handler(**args))
+      if name in ("write_file", "edit_file") and not result.startswith(
+          "error:"
+      ):
+        self._writes += 1  # cost-governor early-deliverable checkpoint
+      return result
     except taskbridge.TaskError as exc:
       return f"error: {exc}"
     except (
@@ -1909,6 +2043,14 @@ class Agent:
           or self.prompt_tokens <= self.compact_at()
       ):
         return True
+    if LM_APPEND_ONLY_PREFIX:
+      # Cache-stable append-only prefix: never replace earlier turns
+      # with summary notes (that rewrites the prefix every later call
+      # re-reads). Trimming above already shrank the prompt; if the
+      # endpoint still reports context-full, remedy() falls through to
+      # cut_unread(), and later turns trim more as the recent window
+      # slides. Set LM_APPEND_ONLY_PREFIX=0 to restore summarization.
+      return bool(cuts)
     cut = len(self.messages) - 6
     # the kept turns must not start with tool results whose call was replaced by
     # the notes

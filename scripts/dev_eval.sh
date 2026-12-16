@@ -42,6 +42,23 @@ pathlib.Path(sys.argv[1]).write_text(
     f"HF_TOKEN={os.environ['HF_TOKEN']}\n", encoding="utf-8")
 PY
 chmod 600 "$ENV_FILE"
+# Cost discipline for dev runs: tighten the governor in the TEMP entry
+# only (committed submission.yaml keeps production caps). Caps cumulative
+# input tokens and stops the run if no deliverable is written early.
+python3 - "$DEV/submission.yaml" <<'PY'
+import pathlib, re, sys
+p = pathlib.Path(sys.argv[1])
+t = p.read_text(encoding="utf-8")
+caps = {"LM_MAX_INPUT_TOKENS": "250000", "LM_EARLY_WRITE_TURNS": "6",
+        "LM_STOP_NO_WRITE_TURNS": "12", "LM_VERIFY_BY_TURNS": "8",
+        "LM_APPEND_ONLY_PREFIX": "1"}
+for k, v in caps.items():
+    t, n = re.subn(rf'(?m)^(\s*{k}:\s*)"[^"]*"', rf'\g<1>"{v}"', t)
+    if not n:
+        t = t.replace('  LEDGERMESH_DONE_GATE: "hard"',
+                      f'  LEDGERMESH_DONE_GATE: "hard"\n  {k}: "{v}"', 1)
+p.write_text(t, encoding="utf-8")
+PY
 cd "$PLE_DIR"
 echo "== eval/run.py (GLM dev entry, local only) =="
 uv run python eval/run.py "$DEV" --env-file "$ENV_FILE" "$@"

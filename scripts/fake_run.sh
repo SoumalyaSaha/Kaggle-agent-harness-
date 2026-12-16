@@ -33,6 +33,11 @@ export MODEL_API_KEY="$OPENROUTER_API_KEY"
 export MODEL_NAME="z-ai/glm-5.2"
 export PORT=18765
 export LEDGERMESH_DONE_GATE=hard
+export LM_MAX_INPUT_TOKENS="${LM_MAX_INPUT_TOKENS:-150000}"
+export LM_EARLY_WRITE_TURNS="${LM_EARLY_WRITE_TURNS:-6}"
+export LM_STOP_NO_WRITE_TURNS="${LM_STOP_NO_WRITE_TURNS:-12}"
+export LM_VERIFY_BY_TURNS="${LM_VERIFY_BY_TURNS:-8}"
+export LM_APPEND_ONLY_PREFIX="${LM_APPEND_ONLY_PREFIX:-1}"
 /tmp/lm-venv/bin/python serve.py > /tmp/lm-fake/serve.log 2>&1 &
 SRV=$!
 sleep 4

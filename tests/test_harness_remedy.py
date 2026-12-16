@@ -88,5 +88,55 @@ class TestShrinkForCredits(unittest.TestCase):
             harness.Agent._retry_after("Retry-After: 9999"), 300)
 
 
+class TestCostGovernor(unittest.TestCase):
+    def setUp(self):
+        self._saved = {
+            k: getattr(harness, k)
+            for k in (
+                "LM_MAX_INPUT_TOKENS", "LM_EARLY_WRITE_TURNS",
+                "LM_STOP_NO_WRITE_TURNS", "LM_VERIFY_BY_TURNS",
+            )
+        }
+        harness.LM_MAX_INPUT_TOKENS = 1000
+        harness.LM_EARLY_WRITE_TURNS = 6
+        harness.LM_STOP_NO_WRITE_TURNS = 12
+        harness.LM_VERIFY_BY_TURNS = 8
+
+    def tearDown(self):
+        for k, v in self._saved.items():
+            setattr(harness, k, v)
+
+    def agent(self):
+        return harness.Agent(FakeSession())
+
+    def test_input_budget_cap(self):
+        a = self.agent()
+        a._add_usage(600, 10, 100)
+        self.assertFalse(a._over_budget())
+        a._add_usage(500, 10, 0)
+        self.assertTrue(a._over_budget())
+        self.assertEqual(a._tok_in, 1100)
+        self.assertEqual(a._tok_cache, 100)
+
+    def test_early_write_then_stop_checkpoints(self):
+        a = self.agent()
+        a._turns = 5
+        self.assertEqual(a._checkpoint(), "")
+        a._turns = 6
+        self.assertEqual(a._checkpoint(), "nudge_write")
+        self.assertEqual(a._checkpoint(), "")  # fired once only
+        a._turns = 12
+        self.assertEqual(a._checkpoint(), "stop")
+
+    def test_verify_checkpoint_after_first_write(self):
+        a = self.agent()
+        a._turns = 8
+        a._writes = 1
+        self.assertEqual(a._checkpoint(), "nudge_verify")
+        self.assertEqual(a._checkpoint(), "")  # fired once only
+        a._ledger_called = True
+        self.assertEqual(a._checkpoint(), "")
+
+
 if __name__ == "__main__":
     unittest.main()

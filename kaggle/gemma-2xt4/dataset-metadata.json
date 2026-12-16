@@ -1,0 +1,10 @@
+{
+  "id": "jdcguy/ledgermesh-gemma-4-26b-q4a",
+  "title": "Gemma 4 26B A4B GGUF Q4 (private)",
+  "is_private": true,
+  "licenses": [
+    {
+      "name": "Apache-2.0"
+    }
+  ]
+}
