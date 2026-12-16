@@ -1,0 +1,212 @@
+# Copyright 2026 LedgerMesh contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Deterministic verifiers over the identity graph and register.
+
+Three checks run here, all pure and offline: (1) identity consistency --
+linked mentions must agree after unit conversion (in identity.py);
+(2) constraint evaluation -- each machine-checkable register row is
+compared against its entity's consensus SI value; (3) the done-gate.
+:func:`verify_ledger` runs all three over one JSON ledger payload and
+returns a report dict. :class:`VerificationCache` adds dirty-bit
+incremental re-verification: unchanged groups keep their cached finding.
+"""
+
+from __future__ import annotations
+
+import operator
+
+from . import units
+from .identity import Finding, IdentityGraph, Mention
+from .register import HARD, Register
+
+_OPS = {
+    "<=": operator.le, "<": operator.lt, ">=": operator.ge,
+    ">": operator.gt, "==": operator.eq, "!=": operator.ne,
+}
+
+DEFAULT_REL_TOL = 1e-3
+
+
+def evaluate_register(register: Register, graph: IdentityGraph,
+                      rel_tol: float = DEFAULT_REL_TOL) -> list[dict]:
+    """Evaluates every machine-checkable constraint against the graph.
+
+    Rows with an entity, operator and threshold are recorded PASS/FAIL
+    with evidence. Rows whose entity is missing stay UNVERIFIED; rows
+    whose entity conflicts or has a bad unit FAIL with the reason.
+    Returns the per-constraint results that were evaluated.
+    """
+    results: list[dict] = []
+    for row in register.constraints():
+        if not (row.entity and row.op and row.threshold is not None):
+            continue
+        if not graph.entity_group(row.entity):
+            row.evidence = f"entity {row.entity!r} not found in ledger"
+            results.append({"id": row.id, "status": row.status,
+                            "evidence": row.evidence})
+            continue
+        value = graph.consensus(row.entity)
+        if value is None:
+            register.record(row.id, False,
+                            f"entity {row.entity!r} has conflicting or"
+                            " invalid mentions (see identity findings)")
+            results.append({"id": row.id, "status": row.status,
+                            "evidence": row.evidence})
+            continue
+        try:
+            limit = units.canonical(row.threshold, row.threshold_unit)
+        except units.UnitError as exc:
+            register.record(row.id, False, f"bad threshold unit: {exc}")
+            results.append({"id": row.id, "status": row.status,
+                            "evidence": row.evidence})
+            continue
+        if row.op in ("==", "!="):
+            passed = units.close(value, limit, rel_tol)
+            if row.op == "!=":
+                passed = not passed
+        else:
+            passed = _OPS[row.op](value, limit)
+        evidence = (
+            f"{row.entity} = {value:.6g} SI {row.op}"
+            f" {limit:.6g} SI (threshold {row.threshold}"
+            f" {row.threshold_unit})"
+        )
+        register.record(row.id, bool(passed), evidence)
+        results.append({"id": row.id, "status": row.status,
+                        "evidence": row.evidence})
+    return results
+
+
+def _mention_from(payload: dict) -> Mention:
+    entity = (
+        payload.get("entity") or payload.get("quantity_key")
+        or payload.get("key") or ""
+    )
+    return Mention(
+        id=str(payload["id"]),
+        file=str(payload.get("file", "")),
+        locator=str(payload.get("locator", "")),
+        label=str(payload.get("label", "")),
+        value=float(payload["value"]),
+        unit=str(payload.get("unit", "1")),
+        entity=str(entity),
+    )
+
+
+def _constraint_from(payload: dict):
+    from .register import Constraint
+
+    return Constraint(
+        id=str(payload["id"]),
+        kind=str(payload.get("kind", HARD)),
+        description=str(payload.get("description", "")),
+        entity=str(payload.get("entity") or payload.get("quantity_key")
+                   or ""),
+        op=str(payload.get("op", "")),
+        threshold=(
+            None if payload.get("threshold") is None
+            else float(payload["threshold"])
+        ),
+        threshold_unit=str(
+            payload.get("threshold_unit") or payload.get("unit", "1")
+        ),
+    )
+
+
+def build_from_payload(payload: dict) -> tuple[IdentityGraph, Register]:
+    """Builds graph + register from a ledger JSON payload dict."""
+    graph = IdentityGraph()
+    for item in payload.get("mentions", []):
+        graph.add(_mention_from(item))
+    for link in payload.get("links", []):
+        if isinstance(link, dict):
+            graph.link(str(link["a"]), str(link["b"]),
+                       str(link.get("reason", "")))
+        else:
+            graph.link(str(link[0]), str(link[1]))
+    register = Register()
+    for item in payload.get("constraints", []):
+        register.add(_constraint_from(item))
+    for waiver in payload.get("waivers", []):
+        register.waive(str(waiver["id"]), str(waiver.get("reason", "")))
+    return graph, register
+
+
+def verify_ledger(payload: dict,
+                  rel_tol: float | None = None) -> dict:
+    """Runs identity checks, constraint evaluation and the done-gate.
+
+    Returns a JSON-serializable report: ``ok`` (gate allows finishing and
+    no identity findings), ``findings``, per-constraint ``results``,
+    register ``summary`` and ``gate`` blockers.
+    """
+    if rel_tol is not None:
+        tol = float(rel_tol)
+    elif isinstance(payload, dict) and payload.get("rel_tol") is not None:
+        tol = float(payload["rel_tol"])
+    else:
+        tol = DEFAULT_REL_TOL
+    graph, register = build_from_payload(payload)
+    findings = graph.findings(tol)
+    results = evaluate_register(register, graph, tol)
+    gate = register.done_gate()
+    return {
+        "ok": gate.allowed and not findings,
+        "gate_allows_finish": gate.allowed,
+        "blockers": list(gate.blockers),
+        "findings": [
+            {"code": f.code, "mentions": list(f.mention_ids),
+             "message": f.message, "canonical": list(f.canonical)}
+            for f in findings
+        ],
+        "results": results,
+        "summary": gate.summary,
+        "register": register.to_dict(),
+    }
+
+
+class VerificationCache:
+    """Dirty-bit incremental verification over identity groups.
+
+    Each group's finding is cached under a signature of its mentions'
+    (id, value, unit). Re-verifying reuses cached findings for unchanged
+    groups; only groups whose signature changed (or that intersect the
+    caller's dirty set) are recomputed.
+    """
+
+    def __init__(self) -> None:
+        self._cache: dict[tuple, list[Finding]] = {}
+
+    @staticmethod
+    def _signature(group: list[Mention]) -> tuple:
+        return tuple(sorted((m.id, m.value, m.unit) for m in group))
+
+    def verify(self, graph: IdentityGraph, rel_tol: float = DEFAULT_REL_TOL,
+               dirty: set[str] | None = None) -> tuple[list[Finding], dict]:
+        """Returns (findings, stats) with stats {groups, recomputed}."""
+        dirty = dirty or set()
+        findings: list[Finding] = []
+        recomputed = 0
+        groups = list(graph.groups().values())
+        for group in groups:
+            sig = self._signature(group)
+            hit = self._cache.get(sig)
+            touched = any(m.id in dirty for m in group)
+            if hit is None or touched:
+                hit = graph.group_findings(group, rel_tol)
+                self._cache[sig] = hit
+                recomputed += 1
+            findings.extend(hit)
+        return findings, {"groups": len(groups), "recomputed": recomputed}
