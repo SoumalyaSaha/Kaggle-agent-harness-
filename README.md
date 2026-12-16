@@ -25,7 +25,7 @@ problems remain.
 | Proof-carrying assurance card (`ledgermesh/assurance.py`) | Done, tested |
 | Dev-set run producing `artifacts/` | **Not done — blocked** (no sponsored-model access; see HANDOFF.md) |
 | Model A/B on dev tasks | Blocked on credits (governor-capped rerun: 0.000 in 737 s / 282k input vs uncapped 2198 s / 741k — deliverable now written early, still incomplete; afford 3355 after rotation — see HANDOFF.md session 6) |
-| Gemma 2×T4 Kaggle tunnel | Notebook/metadata ready (`kaggle/gemma-2xt4/`); blocked only on the 16.8 GB GGUF file not yet on this machine |
+| Gemma 2×T4 Kaggle tunnel | GGUF verified (16,795,999,232 B) and private-dataset upload in progress; notebook ready (`kaggle/gemma-2xt4/`) — push/tunnel pending upload (HANDOFF session 7) |
 | Geometry verifier, Work IR, CEGIS repair, metamorphic fuzz, governor, scheduler, bandit | Planned (see HANDOFF.md roadmap) |
 
 ## Dev model (local only — GLM-5.2 via OpenRouter)

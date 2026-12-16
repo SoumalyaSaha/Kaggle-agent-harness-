@@ -266,6 +266,23 @@ Nothing is claimed that was not run.
   + KV cache exceed one 16 GB T4. Tunnel auth: none (dev-only, short-lived;
   treat URL as a secret, never commit it).
 
+## Update — Gemma dataset uploading; push/tunnel pending (2026-12-16, session 7)
+
+- **Model file verified:** `D:\models\gemma-4-26B-A4B.Q4_K_M.gguf`,
+  **16,795,999,232 bytes**. Staged without copying via NTFS hardlink at
+  `D:\lm-gemma-staging\` (outside this repo) with `dataset-metadata.json`
+  (private, slug `jdcguy/ledgermesh-gemma-4-26b-q4a` — account confirmed
+  as `jdcguy`; no pre-existing Gemma dataset). 
+- **Upload in progress:** `kaggle datasets create -p /mnt/d/lm-gemma-staging`
+  started this session and is still running in the background at this
+  commit (>20 min elapsed; 15.6 GB upload). Exact completion, dataset
+  status, kernel push (`GPU_T4_X2`), tunnel URL, and measured
+  inference tok/s will be amended in the next commit. Tunnel URL and
+  all tokens stay out of this repo and HANDOFF by design.
+- Resume path is unchanged (`kaggle/gemma-2xt4/README.md`): datasets
+  status → kernels push → kernels logs (grep `TUNNEL_URL|READY`) →
+  curl `/v1/models` + timed `/v1/chat/completions`.
+
 ## Repositories
 
 - This repo: `https://github.com/SoumalyaSaha/Kaggle-agent-harness-`,
