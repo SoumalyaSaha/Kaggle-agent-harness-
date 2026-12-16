@@ -59,6 +59,25 @@ class TestShrinkForCredits(unittest.TestCase):
         a.output_ceiling = 128
         self.assertFalse(a.shrink_for_credits("402"))
 
+    def test_retry_after_from_message(self):
+        err = ("402 in_flight_budget_exhausted ... "
+               "'Retry-After': '120'}")
+        self.assertEqual(harness.Agent._retry_after(err), 120)
+
+    def test_retry_after_from_headers(self):
+        class Resp:
+            headers = {"Retry-After": "45"}
+
+        class Exc(Exception):
+            response = Resp()
+
+        self.assertEqual(harness.Agent._retry_after("402", Exc()), 45)
+
+    def test_retry_after_absent_and_capped(self):
+        self.assertEqual(harness.Agent._retry_after("402 afford 714"), 0)
+        self.assertEqual(
+            harness.Agent._retry_after("Retry-After: 9999"), 300)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -129,6 +129,56 @@ Nothing is claimed that was not run.
   `submission.yaml` still declares the sponsored placeholder; nothing
   from dev runs is submittable.
 
+## Update — Docker fixed; kit check PASS (GLM); dataset downloaded; eval rerun pending (2026-12-16, session 5)
+
+- **Docker WSL integration ON:** `docker version` in Ubuntu = client
+  29.8.0 / server 29.8.0, `/var/run/docker.sock` present. The ple starter
+  was also cloned to WSL `~/ple` (the `/mnt/d` copy caused a Harbor
+  `getwd` compose failure — see eval run 3 below; run kit/eval from
+  `~/ple` henceforth).
+- **OpenRouter key rotated** in WSL `~/.bashrc` (length 73 verified;
+  value recorded nowhere). Affordability probe (max_tokens=32000):
+  new key → **402 "can only afford 9090"** (old key: 482). Funded for
+  dev-scale runs, still small for full 6-hour tasks. The retired key
+  should be revoked; the replacement arrived via chat plaintext and
+  should be rotated again after dev use. **If credits exhaust, runs
+  fail with 402s — watch for that string in logs.**
+- **HF dataset fully downloaded** (outside the repo):
+  `snapshot_download(tasks/**)` at pinned revision
+  `b3857a3f…` → **33,410 files, 1.1 GB at `/tmp/lm-dataset`** (100,233
+  files incl. HF cache metadata). Eval also caches tasks under
+  `~/.cache/plebench/tasks/`. Dataset contents are never committed.
+- **Kit check on GLM dev entry — ALL STAGES PASS** (final line is the
+  expected local-only note, not a failure): submission ✓, files WARN
+  (temp entry not a git repo) ✓, **build PASS (115 MiB bundle, 55 s)**,
+  **model PASS (answered in 1.4 s via egress)**, listen PASS (5 s),
+  **smoke PASS (hello.txt, 124 s, 1 request, 2394 in / 46 out)**,
+  **mcp PASS (mcp.txt, 127 s, 5 requests, 3819 in / 39 out)**.
+  The first smoke attempt failed on 402 in-flight-budget; the harness
+  now waits out `Retry-After` for in-flight 402s (bounded ×3) before
+  falling back to credit-shrinking — covered by unit tests (73 total).
+- **Synthetic E2E with the new key: COMPLETE.** `scripts/fake_run.sh`:
+  12 model calls, 5 reads, 5 writes, 3 execs, `calc.py` + `report.md`
+  (180 kPa = 26.107 psi ≤ 200 kPa PASS), 1 `verify_ledger` call logged,
+  done-gate never refused (clean first report), proper `done`.
+- **Real-task eval, `data-hall-mep-routing` (GLM dev entry, checks):**
+  run 1 (old key, `/mnt/d/ple`): measured **0.000 in 539 s**, empty
+  artifacts — credit-bound pipeline proof. Run 2 (new key, `/mnt/d/ple`):
+  **evaluator RuntimeError ×3, unmeasured** (`docker compose down`
+  `getwd: no such file or directory` on the `/mnt/d` starter tree).
+  Run 3 (new key, `~/ple`): **in progress at this commit** — results
+  land in `~/ple/runs/ledgermesh-dev-<ts>/results.json`; this section
+  will be amended with its score/time/tokens in the next commit.
+  Scores so far measure credits/plumbing, not harness quality.
+- **Ablation status:** funded-vs-unfunded same-task pair = run 1 (0.000,
+  unfunded) vs run 3 (pending). Gate on/off and model A/B ablations
+  deferred until a run completes with headroom; planned matrix and
+  commands are in `scripts/dev_eval.sh` usage. Rough GLM dev cost from
+  probes: ~$0.85/M blended tokens → full dev set likely tens of dollars
+  (estimate, unmeasured at scale).
+- Repo hygiene re-verified: no `artifacts/`, `runs/`, dataset files, or
+  traces in this repo; dev artifacts live only in `~/lm-dev-entry`.
+
 ## Repositories
 
 - This repo: `https://github.com/SoumalyaSaha/Kaggle-agent-harness-`,

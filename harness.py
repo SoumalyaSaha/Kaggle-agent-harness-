@@ -1150,6 +1150,7 @@ class Agent:
     """
     reserve = self.finish_margin if reserve is None else reserve
     waits = iter(RETRY_WAITS)
+    inflight_waits = 0  # consecutive 402 in-flight waits (bounded at 3)
     while True:
       try:
         reply = await self.stream(self.messages, tool_choice, reserve, head)
@@ -1158,8 +1159,27 @@ class Agent:
         await self.record(reply)
         return reply
       except openai.APIStatusError as exc:
-        if exc.status_code == 402 and self.shrink_for_credits(str(exc)):
-          continue
+        if exc.status_code == 402:
+          # Two distinct credit failures: an in-flight budget cap (wait
+          # for the Retry-After window; shrinking does not help) or an
+          # unaffordable max_tokens reservation (shrink and retry).
+          wait = self._retry_after(str(exc), exc)
+          if wait and inflight_waits < 3:
+            inflight_waits += 1
+            left = self.session.time_left()
+            if left is not None and left - wait < reserve:
+              await self.session.log(
+                  f"model call failed ({str(exc)[:200]}); no time left"
+                  f" to wait {wait}s"
+              )
+              raise OutOfTime(str(exc)[:300]) from exc
+            await self.session.log(
+                f"model call hit in-flight credit cap; waiting {wait}s"
+            )
+            await asyncio.sleep(wait)
+            continue
+          if self.shrink_for_credits(str(exc)):
+            continue
         if exc.status_code == 400 and await self.remedy(str(exc)):
           continue
         if not (exc.status_code in (408, 409, 429) or exc.status_code >= 500):
@@ -1222,6 +1242,30 @@ class Agent:
         or self.drop_effort(error)
         or self.shrink_output(error)
     )
+
+  @staticmethod
+  def _retry_after(error: str, exc: BaseException | None = None) -> int:
+    """Extracts a Retry-After wait (seconds) from a 402 error, or 0.
+
+    Checks the HTTP response headers first (OpenAI SDK errors carry the
+    httpx response), then the error text (some gateways embed
+    `Retry-After: 120` in the error metadata). Capped at 300 seconds.
+    """
+    headers = getattr(getattr(exc, "response", None), "headers", None)
+    if headers:
+      try:
+        value = headers.get("retry-after") or headers.get("Retry-After")
+      except AttributeError:
+        value = None
+      if value:
+        try:
+          return min(300, max(0, int(value)))
+        except (TypeError, ValueError):
+          pass
+    m = re.search(r"Retry-After['\"]?\s*[:=]\s*'?(\d+)", error or "")
+    if m:
+      return min(300, int(m.group(1)))
+    return 0
 
   def shrink_for_credits(self, error: str) -> bool:
     """Lowers `output_ceiling` after a 402 (insufficient credits).
