@@ -142,7 +142,7 @@ MODEL_ID = "gemma-4-26b-a4b-q4"
 SERVER_LOG = "/tmp/llama-server.log"
 cmd = [LLAMA_SERVER, "-m", MODEL_PATH, "-ngl", "99", "-c", "8192",
        "-b", "512", "--host", "0.0.0.0", "--port", str(PORT),
-       "--parallel", "1"]
+       "--parallel", "1", "--jinja"]
 print("starting:", " ".join(cmd), flush=True)
 _fh = open(SERVER_LOG, "a")
 server_proc = subprocess.Popen(cmd, stdout=_fh, stderr=subprocess.STDOUT)
@@ -210,6 +210,28 @@ tps = ntok / dt
 assert text.strip(), "generation returned empty text"
 print("LOCAL_INFERENCE_OK", "text=" + repr(text[:120]),
       f"tokens={ntok} seconds={dt:.2f} tok_per_sec={tps:.2f}", flush=True)
+
+# GATE 3: tool-call must work (harness requires OpenAI tool_calls).
+tool_payload = {
+    "model": MODEL_ID,
+    "messages": [{"role": "user", "content": "Call the calculator tool to compute 2+2. Do not answer directly."}],
+    "tools": [{"type": "function", "function": {"name": "calculator",
+              "description": "Evaluate an arithmetic expression.",
+              "parameters": {"type": "object", "properties": {"expr": {"type": "string"}}, "required": ["expr"]}}}],
+    "max_tokens": 64, "temperature": 0,
+}
+t0 = time.time()
+st, out = _http(BASE + "/v1/chat/completions", tool_payload, timeout=180)
+dt = time.time() - t0
+msg = out["choices"][0]["message"]
+tool_calls = msg.get("tool_calls") or []
+print("TOOL_CALL_GATE", "status=" + str(st), "time=" + f"{dt:.2f}s",
+      "tool_calls=" + json.dumps(tool_calls)[:500],
+      "content=" + repr((msg.get("content") or "")[:120]), flush=True)
+assert tool_calls, f"TOOL_CALL_GATE FAILED: no tool_calls in response: {json.dumps(out)[:800]}"
+name = tool_calls[0].get("function", {}).get("name")
+assert name == "calculator", f"TOOL_CALL_GATE FAILED: expected calculator, got {name!r}"
+print("TOOL_CALL_OK name=" + name, flush=True)
 '''
 
 CELL_TUNNEL = r'''

@@ -31,6 +31,13 @@ Nothing is claimed that was not run.
 - Repo: commit `b1ce700` (build_notebook.py, kernel-metadata.json,
   ledgermesh-gemma-2xt4.ipynb regenerated).
 
+## Update — Gemma tool-calling blocker + kernel v11 (2026-12-16/17)
+
+- **Measured (Gemma tunnel, plain):** `GET /v1/models` 200; chat completion 200 ("Gemma is live.", 1.95s).
+- **Measured (tool-call probe, same endpoint):** request with `tools=[calculator]` returned 200 but **no `tool_calls`** (`finish_reason=length`), content echoed template garbage (`<|im_start|>tool...`). Conclusion: llama-server + Gemma 4 26B Q4_K_M (no `--jinja`) did not emit structured OpenAI tool calls.
+- **Measured (real harness dev run, Gemma tunnel):** `heat-rejection-life-cycle-cost` (checks) score 0.0, 60s, tokens in/out 12022/2286, **2 steps, 0 tool calls, 0 writes, 0 verify_ledger**, no deliverable (empty). Model output hallucinated "Task complete" and leaked chat-template tokens.
+- **Action (v11, pushed):** added `--jinja` to llama-server and added GATE 3 (localhost tool-call must return `tool_calls` with `calculator`) before READY/tunnel. New kernel version pushed; old tunnel will die when new run takes over. Pending: v11 build + gates + external verification.
+
 ## Update — GLM-5.2 dev testing (2026-12-16, session 2)
 
 - **Dev model (local only):** GLM-5.2 via OpenRouter
