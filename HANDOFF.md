@@ -47,6 +47,45 @@ Nothing is claimed that was not run.
 - Secret scan before commit: repo searched for key-shaped strings
   (`sk-or-…` patterns) — none present (see commit session log).
 
+## Update — GLM key live; Docker WSL integration is the blocker (2026-12-16, session 3)
+
+- **Key now visible (WSL `~/.bashrc` export).** Verified by length only:
+  bash and python both see length **73** (matches the operator's count).
+  The value was never printed or committed. `scripts/dev_check.sh` was
+  patched to eval just that export line when the variable is unset
+  (non-interactive shells skip `.bashrc`).
+- **OpenRouter GLM-5.2 measured (stdlib urllib probe, cost ≈ $0.0003):**
+  `GET /models` → 200, `z-ai/glm-5.2` listed. `POST /chat/completions`
+  with a `bash` function tool → 200, `finish_reason=tool_calls`, 1 call
+  to `bash` — both **plain** and with **`reasoning_effort=max`** (the
+  harness sends `max` for glm models; no 400/remedy needed). Tool-calling
+  compatibility with the harness loop is confirmed at API level.
+- **`kit validate` on the GLM dev entry: PASS** —
+  `ok: ledgermesh-dev, openai-compatible/z-ai/glm-5.2; egress
+  openrouter.ai:443` (plus kit's local-only note, expected).
+- **`kit check` blocked at build (Docker WSL integration OFF):**
+  `[PASS] submission.yaml`, `[WARN] files: not a git repository`
+  (expected for the temp copy), `[FAIL] build: … building the builder
+  image failed`. Root cause measured inside WSL Ubuntu: `docker` on PATH
+  is Docker Desktop's stub (`The command 'docker' could not be found in
+  this WSL 2 distro`), there is no `/var/run/docker.sock`, and the
+  guest-services proxy socket is permission-denied for the user
+  (a static linux CLI 29.8.0 was installed to `~/.local/bin/docker` as a
+  fallback test — still denied; left in place, harmless). The Windows
+  `docker.exe` passthrough does answer `version` from WSL, but the kit
+  needs a linux docker with linux context paths. **Fix (operator,~1 min):
+  Docker Desktop → Settings → Resources → WSL Integration → enable
+  Ubuntu → Apply & Restart**, then re-run `bash scripts/dev_check.sh`.
+  Model-through-egress, listen, smoke and MCP stages remain unmeasured
+  until then. Disk is fine (183 GB free on D:).
+- **HF re-tested a third time: still `403 GatedRepoError`.** Dev-task
+  downloads remain blocked; no dev scores exist.
+- **Assurance card implemented:** `ledgermesh/assurance.py` (114 lines) +
+  `tests/test_assurance.py` (94 lines); `verify_ledger` emits
+  `assurance_card` when the payload sets `emit_assurance_card`
+  (ledger SHA-256 over canonical JSON + card self-hash; tamper-evident,
+  explicitly not a signature). **Tests: 67/67 pass.**
+
 ## Repositories
 
 - This repo: `https://github.com/SoumalyaSaha/Kaggle-agent-harness-`,

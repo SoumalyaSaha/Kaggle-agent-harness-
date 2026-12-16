@@ -27,6 +27,15 @@ if [ -z "$PLE_DIR" ]; then
 fi
 [ -n "$PLE_DIR" ] && [ -d "$PLE_DIR/kit" ] || {
   echo "error: ple starter clone not found; set PLE_DIR=/path/to/ple" >&2; exit 2; }
+# Fallback: load the export line from ~/.bashrc if the variable is unset
+# (non-interactive shells do not source .bashrc, and its interactive guard
+# would skip exports anyway). Only the OPENROUTER_API_KEY line is evaluated;
+# its value is never printed.
+if [ -z "${OPENROUTER_API_KEY:-}" ] && [ -f "$HOME/.bashrc" ]; then
+  _lm_line="$(grep -m1 -E '^[[:space:]]*(export[[:space:]]+)?OPENROUTER_API_KEY=' "$HOME/.bashrc" || true)"
+  if [ -n "$_lm_line" ]; then eval "$_lm_line"; fi
+  unset _lm_line
+fi
 [ -n "${OPENROUTER_API_KEY:-}" ] || {
   echo "error: OPENROUTER_API_KEY is not set in this environment." >&2
   echo "  WSL: export OPENROUTER_API_KEY=... (or pass via WSLENV)." >&2

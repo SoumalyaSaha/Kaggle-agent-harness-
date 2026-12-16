@@ -164,7 +164,7 @@ def verify_ledger(payload: dict,
     else:
         tol = DEFAULT_REL_TOL
     graph, register = build_from_payload(payload)
-    findings = graph.findings(tol)
+    findings = graph.findings(tol)  # identity + unit checks
     results = evaluate_register(register, graph, tol)
     gate = register.done_gate()
     cells = [
@@ -184,7 +184,7 @@ def verify_ledger(payload: dict,
     blockers = list(gate.blockers) + [
         f"[{f.code}] {f.message}" for f in formula_findings
     ]
-    return {
+    report = {
         "ok": gate.allowed and not findings and not formula_findings,
         "gate_allows_finish": gate.allowed,
         "blockers": blockers,
@@ -201,6 +201,11 @@ def verify_ledger(payload: dict,
         "summary": gate.summary,
         "register": register.to_dict(),
     }
+    if isinstance(payload, dict) and payload.get("emit_assurance_card"):
+        from .assurance import build_assurance_card
+
+        report["assurance_card"] = build_assurance_card(payload, report)
+    return report
 
 
 class VerificationCache:

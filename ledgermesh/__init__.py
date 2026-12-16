@@ -19,6 +19,7 @@ the same quantity must agree (after unit conversion) everywhere it
 appears, and every hard constraint must pass before work is done.
 """
 
+from .assurance import build_assurance_card, ledger_digest, verify_assurance_card
 from .formulas import CellEntry, FormulaFinding, audit_formulas, parse_refs
 from .identity import Finding, IdentityGraph, Mention
 from .register import Constraint, GateResult, Register
@@ -28,8 +29,9 @@ from .verifiers import VerificationCache, evaluate_register, verify_ledger
 __all__ = [
     "CellEntry", "Constraint", "Finding", "FormulaFinding", "GateResult",
     "IdentityGraph", "Mention", "Register", "UnitError",
-    "VerificationCache", "audit_formulas", "canonical", "close", "convert",
-    "dimension_of", "evaluate_register", "parse_refs", "parse_unit",
+    "VerificationCache", "audit_formulas", "build_assurance_card",
+    "canonical", "close", "convert", "dimension_of", "evaluate_register",
+    "ledger_digest", "parse_refs", "parse_unit", "verify_assurance_card",
     "verify_ledger",
 ]
 
