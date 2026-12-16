@@ -3,6 +3,25 @@
 Exact status at handoff. Every number below was measured in this session.
 Nothing is claimed that was not run.
 
+## Update — Gemma 2×T4 kernel v10: libcuda fix (cmake configure now passes) (2026-12-17)
+
+- **Kernel version 10 pushed** (`jdcguy/ledgermesh-gemma-2xt4`) via
+  `kaggle kernels push -p kaggle/gemma-2xt4` (Kaggle CLI 2.2.5; stored
+  credentials worked; the API key pasted in chat was not required).
+- **Measured (kernel log):** on the Kaggle image the NVIDIA driver
+  `libcuda.so` is at `/usr/local/nvidia/lib64/libcuda.so`; the notebook
+  now symlinks it to `/usr/lib/libcuda.so`, passes
+  `-DCMAKE_cuda_driver_LIBRARY=/usr/lib/libcuda.so` to the cmake
+  configure, and registers `/usr/local/nvidia/lib64` in
+  `/etc/ld.so.conf.d/nvidia.conf` + `ldconfig`.
+- **Measured:** `cmake configure: rc=0 in 6s` (was rc=1:
+  `Target "ggml-cuda" links to: CUDA::cuda_driver but the target was
+  not found`). `cmake --build --target llama-server` started; build
+  outcome pending (silent until it finishes). Version 9 (before the
+  fix) failed at the same configure step.
+- Repo: commit `b1ce700` (build_notebook.py, kernel-metadata.json,
+  ledgermesh-gemma-2xt4.ipynb regenerated).
+
 ## Update — GLM-5.2 dev testing (2026-12-16, session 2)
 
 - **Dev model (local only):** GLM-5.2 via OpenRouter
