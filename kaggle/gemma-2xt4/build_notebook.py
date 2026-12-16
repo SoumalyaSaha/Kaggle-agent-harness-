@@ -137,15 +137,124 @@ CELL_SERVE = r'''
 import json, os, pathlib, subprocess, time, urllib.error, urllib.request
 
 PORT = 8000
+UPSTREAM = 8001
 BASE = f"http://127.0.0.1:{PORT}"
+UPSTREAM_BASE = f"http://127.0.0.1:{UPSTREAM}"
 MODEL_ID = "gemma-4-26b-a4b-q4"
 SERVER_LOG = "/tmp/llama-server.log"
 cmd = [LLAMA_SERVER, "-m", MODEL_PATH, "-ngl", "99", "-c", "8192",
-       "-b", "512", "--host", "0.0.0.0", "--port", str(PORT),
+       "-b", "512", "--host", "127.0.0.1", "--port", str(UPSTREAM),
        "--parallel", "1", "--jinja"]
 print("starting:", " ".join(cmd), flush=True)
 _fh = open(SERVER_LOG, "a")
 server_proc = subprocess.Popen(cmd, stdout=_fh, stderr=subprocess.STDOUT)
+
+# Shim: translate tool-calling requests for models/templates that don't emit
+# native OpenAI tool_calls. Keeps harness contract stable.
+import re, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+TOOL_INSTR = (
+    "Tool-calling mode. You may call one tool by responding with ONLY a JSON object: "
+    '{"tool_call":{"name":"<tool_name>","arguments":{...}}}. '
+    "No markdown, no explanation. If no tool is needed, respond normally.\nTools:\n")
+
+def _inject_tools(payload):
+    tools = payload.get("tools") or []
+    if not tools:
+        return payload, False
+    desc = []
+    for t in tools:
+        fn = (t.get("function") or {})
+        desc.append(json.dumps({"name":fn.get("name"),"description":fn.get("description"),"parameters":fn.get("parameters")}, ensure_ascii=False))
+    instr = TOOL_INSTR + "\n".join(desc)
+    msgs = list(payload.get("messages") or [])
+    if msgs and msgs[0].get("role") == "system":
+        msgs[0] = dict(msgs[0]); msgs[0]["content"] = (msgs[0].get("content") or "") + "\n\n" + instr
+    else:
+        msgs = [{"role":"system","content":instr}] + msgs
+    p2 = dict(payload)
+    p2["messages"] = msgs
+    p2.pop("tools", None)
+    p2.pop("tool_choice", None)
+    return p2, True
+
+def _parse_tool_call(text):
+    if not text:
+        return None
+    m = re.search(r'\{.*"tool_call"\s*:\s*\{.*\}\s*\}', text, re.S)
+    if not m:
+        m = re.search(r'\{.*"name"\s*:\s*"[^"]+".*"arguments"\s*[:\{].*\}', text, re.S)
+    if not m:
+        return None
+    blob = m.group(0)
+    try:
+        obj = json.loads(blob)
+    except Exception:
+        try:
+            obj = json.loads(blob[:blob.rfind('}')+1])
+        except Exception:
+            return None
+    tc = obj.get("tool_call") or obj
+    name = tc.get("name")
+    args = tc.get("arguments")
+    if not name:
+        return None
+    if not isinstance(args, str):
+        args = json.dumps(args or {}, ensure_ascii=False)
+    return {"id":"call_1","type":"function","function":{"name":name,"arguments":args}}
+
+def _upstream_json(url, payload=None, timeout=180):
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(url, data=data, headers={"Content-Type":"application/json"} if data else {}, method="POST" if data else "GET")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.status, json.loads(r.read().decode("utf-8","replace"))
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *a): pass
+    def _send(self, code, obj):
+        b=json.dumps(obj).encode()
+        self.send_response(code); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_GET(self):
+        try:
+            st, body = _upstream_json(UPSTREAM_BASE + self.path, None, timeout=30)
+            self._send(st, body)
+        except Exception as e:
+            self._send(502, {"error": str(e)})
+    def do_POST(self):
+        n=int(self.headers.get('Content-Length','0'))
+        raw=self.rfile.read(n) if n else b'{}'
+        try:
+            payload=json.loads(raw.decode('utf-8','replace'))
+        except Exception:
+            self._send(400, {"error":"bad json"}); return
+        if self.path.rstrip('/').endswith('/chat/completions'):
+            p2, had_tools = _inject_tools(payload)
+            try:
+                st, out = _upstream_json(UPSTREAM_BASE + self.path, p2, timeout=300)
+            except Exception as e:
+                self._send(502, {"error": str(e)}); return
+            if had_tools:
+                try:
+                    msg=(out.get('choices') or [{}])[0].get('message') or {}
+                    tc=_parse_tool_call(msg.get('content') or '')
+                    if tc:
+                        msg['tool_calls']=[tc]
+                        msg['content']=None
+                        out['choices'][0]['message']=msg
+                        out['choices'][0]['finish_reason']='tool_calls'
+                except Exception:
+                    pass
+            self._send(st, out); return
+        try:
+            st, out = _upstream_json(UPSTREAM_BASE + self.path, payload, timeout=300)
+            self._send(st, out)
+        except Exception as e:
+            self._send(502, {"error": str(e)})
+
+_srv = ThreadingHTTPServer(('0.0.0.0', PORT), H)
+threading.Thread(target=_srv.serve_forever, daemon=True).start()
+print('tool shim listening on', PORT, '-> upstream', UPSTREAM, flush=True)
 
 def _http(url, payload=None, timeout=30):
     data = json.dumps(payload).encode() if payload is not None else None
