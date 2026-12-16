@@ -28,6 +28,7 @@ from __future__ import annotations
 import operator
 
 from . import units
+from .formulas import CellEntry, audit_formulas
 from .identity import Finding, IdentityGraph, Mention
 from .register import HARD, Register
 
@@ -148,9 +149,13 @@ def verify_ledger(payload: dict,
                   rel_tol: float | None = None) -> dict:
     """Runs identity checks, constraint evaluation and the done-gate.
 
+    Optionally audits spreadsheet cells (`cells` + `complete_sheets` in
+    the payload; see ledgermesh.formulas).
+
     Returns a JSON-serializable report: ``ok`` (gate allows finishing and
-    no identity findings), ``findings``, per-constraint ``results``,
-    register ``summary`` and ``gate`` blockers.
+    no identity or formula findings), ``findings``,
+    ``formula_findings``, per-constraint ``results``, register
+    ``summary`` and ``blockers`` (gate blockers plus formula findings).
     """
     if rel_tol is not None:
         tol = float(rel_tol)
@@ -162,14 +167,35 @@ def verify_ledger(payload: dict,
     findings = graph.findings(tol)
     results = evaluate_register(register, graph, tol)
     gate = register.done_gate()
+    cells = [
+        CellEntry(
+            file=str(c.get("file", "")),
+            sheet=str(c.get("sheet", "")),
+            cell=str(c.get("cell", "")),
+            kind=str(c.get("kind", "value")),
+            text=str(c.get("text", "")),
+            expect_formula=bool(c.get("expect_formula", False)),
+        )
+        for c in payload.get("cells", []) or []
+    ]
+    formula_findings = audit_formulas(
+        cells, set(payload.get("complete_sheets", []) or [])
+    )
+    blockers = list(gate.blockers) + [
+        f"[{f.code}] {f.message}" for f in formula_findings
+    ]
     return {
-        "ok": gate.allowed and not findings,
+        "ok": gate.allowed and not findings and not formula_findings,
         "gate_allows_finish": gate.allowed,
-        "blockers": list(gate.blockers),
+        "blockers": blockers,
         "findings": [
             {"code": f.code, "mentions": list(f.mention_ids),
              "message": f.message, "canonical": list(f.canonical)}
             for f in findings
+        ],
+        "formula_findings": [
+            {"code": f.code, "coord": f.coord, "message": f.message}
+            for f in formula_findings
         ],
         "results": results,
         "summary": gate.summary,

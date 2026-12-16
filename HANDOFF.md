@@ -3,6 +3,50 @@
 Exact status at handoff. Every number below was measured in this session.
 Nothing is claimed that was not run.
 
+## Update — GLM-5.2 dev testing (2026-12-16, session 2)
+
+- **Dev model (local only):** GLM-5.2 via OpenRouter
+  (`z-ai/glm-5.2`, `https://openrouter.ai/api/v1`, OpenAI-compatible) for
+  harness dev runs and ablation. Key source: `OPENROUTER_API_KEY`
+  environment variable only. It is never written to this repo and never
+  printed. **Final declared model unchanged:** the sponsored placeholder
+  in `submission.yaml` (`google-cloud/claude-opus-5-5`, Neon/Opus class
+  to be fixed by a later measured A/B). GLM dev-entry outputs must never
+  be submitted as `artifacts/`.
+- **Key visibility blocker (measured):** `OPENROUTER_API_KEY` is NOT
+  visible to this session — checked Windows process env, Windows User
+  scope, Windows Machine scope (all unset), WSL Ubuntu env (unset), and
+  WSL `~/.bashrc`/`~/.profile` (no entry). Fix on the laptop: export it
+  in the WSL Ubuntu shell (`export OPENROUTER_API_KEY=...`, e.g. in
+  `~/.bashrc`), or set the Windows User variable plus
+  `WSLENV=OPENROUTER_API_KEY`. Until then live GLM calls cannot be made
+  from here; nothing was faked. Re-verify with:
+  `test -n "$OPENROUTER_API_KEY" && echo SET || echo MISSING` in WSL.
+- **Dev entry tooling ready:** `scripts/dev_check.sh` copies the repo to
+  a temp entry (`~/lm-dev-entry`, name `ledgermesh-dev`,
+  `model_api: openai-compatible/z-ai/glm-5.2`,
+  `model_base_url: https://openrouter.ai/api/v1`), writes the key from
+  env to `~/lm-dev.env` (mode 600, outside the entry), then runs
+  `kit validate` + `kit check --env-file`. Verified this session:
+  `bash -n` clean; run without key exits 2 with a clear message and
+  prints no secret. Once the key is exported in WSL:
+  `bash scripts/dev_check.sh` (add `--no-smoke` for a faster first pass).
+  For later `eval/run.py` dev runs against the temp entry, judge env:
+  `JUDGE_BASE_URL=https://openrouter.ai/api/v1`,
+  `JUDGE_API_KEY=$OPENROUTER_API_KEY`, `JUDGE_MODEL=z-ai/glm-5.2`
+  (approximation only — the leaderboard judge is Claude Opus 5.5).
+- **HF re-tested:** single-file download still
+  `403 GatedRepoError` (account not authorized). Dev-task runs remain
+  blocked on this independently of the model key.
+- **Formula audit implemented:** `ledgermesh/formulas.py` (213 lines) +
+  `tests/test_formulas.py` (122 lines); wired into `verify_ledger` via
+  ledger `cells`/`complete_sheets` (hardcoded-value and bad-formula
+  findings block `ok` and join the done-gate blockers; unresolved-ref
+  only on caller-marked complete sheets). Harness SYSTEM/tool text
+  updated. **Tests now 60/60 pass** (was 48). `py_compile` clean.
+- Secret scan before commit: repo searched for key-shaped strings
+  (`sk-or-…` patterns) — none present (see commit session log).
+
 ## Repositories
 
 - This repo: `https://github.com/SoumalyaSaha/Kaggle-agent-harness-`,
@@ -119,13 +163,14 @@ switch. Deadline context from brief: 2027-01-05 23:59 UTC.
 
 ## LedgerMesh v2 roadmap (implemented vs remaining)
 
-Implemented this session: unit registry/conversion, identity graph,
+Implemented in session 1: unit registry/conversion, identity graph,
 constraint register + done-gate, `verify_ledger` tool wired into the loop
 (done-gate refuses a finish once per distinct blocker set), dirty-bit
-`VerificationCache`, 48 tests, kit validate pass.
+`VerificationCache`, 48 tests, kit validate pass. Session 2 added the
+spreadsheet formula audit (60 tests total) and GLM dev-entry tooling.
 
 Not yet implemented (do not claim otherwise):
-spreadsheet formula audit; geometry verifier; Verifiable Work IR +
+geometry verifier; Verifiable Work IR +
 clean-workspace contract; ledger graph rewriting; cache-stable
 append-only prefix (upstream compaction *replaces* prefix — LedgerMesh
 must change this deliberately); three-surface audit; minimal-unsat-core

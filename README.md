@@ -21,9 +21,22 @@ problems remain.
 | Cross-file identity graph (`ledgermesh/identity.py`) | Done, tested |
 | Hard-constraint register + done-gate (`ledgermesh/register.py`) | Done, tested |
 | Verifiers + dirty-bit cache (`ledgermesh/verifiers.py`), `verify_ledger` tool | Done, tested |
+| Spreadsheet formula audit (`ledgermesh/formulas.py`, via ledger `cells`) | Done, tested |
 | Dev-set run producing `artifacts/` | **Not done — blocked** (no sponsored-model access; see HANDOFF.md) |
-| Model A/B on dev tasks | Not done (blocked, same reason) |
-| Spreadsheet formula audit, geometry verifier, Work IR, CEGIS repair, metamorphic fuzz, governor, scheduler, bandit, assurance card | Planned (see HANDOFF.md roadmap) |
+| Model A/B on dev tasks | Not done (blocked; GLM dev path prepared, see below) |
+| Geometry verifier, Work IR, CEGIS repair, metamorphic fuzz, governor, scheduler, bandit, assurance card | Planned (see HANDOFF.md roadmap) |
+
+## Dev model (local only — GLM-5.2 via OpenRouter)
+
+Day-to-day dev/ablation runs use `z-ai/glm-5.2` on OpenRouter
+(OpenAI-compatible, `https://openrouter.ai/api/v1`). The key is read from
+the `OPENROUTER_API_KEY` environment variable only — never committed,
+never printed. `scripts/dev_check.sh` (WSL/Linux) builds a temporary
+dev entry declared on that model and runs `kit validate` + `kit check`
+against it; the committed `submission.yaml` keeps the sponsored model.
+Dev-entry outputs (including any `artifacts/`) are for iteration only
+and must never be submitted. See HANDOFF.md for the key-visibility
+blocker measured in this session's environment.
 
 `artifacts/` is intentionally absent: per the competition rules it must be
 exported by `eval/run.py` from this harness on the declared model, never

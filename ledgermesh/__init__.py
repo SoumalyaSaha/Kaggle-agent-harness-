@@ -19,15 +19,17 @@ the same quantity must agree (after unit conversion) everywhere it
 appears, and every hard constraint must pass before work is done.
 """
 
+from .formulas import CellEntry, FormulaFinding, audit_formulas, parse_refs
 from .identity import Finding, IdentityGraph, Mention
 from .register import Constraint, GateResult, Register
 from .units import UnitError, canonical, close, convert, dimension_of, parse_unit
 from .verifiers import VerificationCache, evaluate_register, verify_ledger
 
 __all__ = [
-    "Constraint", "Finding", "GateResult", "IdentityGraph", "Mention",
-    "Register", "UnitError", "VerificationCache", "canonical", "close",
-    "convert", "dimension_of", "evaluate_register", "parse_unit",
+    "CellEntry", "Constraint", "Finding", "FormulaFinding", "GateResult",
+    "IdentityGraph", "Mention", "Register", "UnitError",
+    "VerificationCache", "audit_formulas", "canonical", "close", "convert",
+    "dimension_of", "evaluate_register", "parse_refs", "parse_unit",
     "verify_ledger",
 ]
 

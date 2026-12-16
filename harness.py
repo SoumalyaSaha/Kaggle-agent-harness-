@@ -166,7 +166,11 @@ Call verify_ledger with that JSON before you finish; fix every reported \
 identity conflict, dimension/unit error and failing or unverified hard \
 constraint, then call it again. Waive a hard constraint only with a reason \
 when the task truly supersedes it. Prefer units the task uses; the verifier \
-converts (for example kip/ft, kPa, Btu/h, degF) and flags disagreements.
+converts (for example kip/ft, kPa, Btu/h, degF) and flags disagreements. \
+For workbooks, report computed cells as cells entries (file, sheet, cell, \
+kind formula/value/input, text, expect_formula) so hardcoded values in \
+formula cells and broken references are flagged; mark sheets complete \
+only when you reported every cell on them.
 
 When the work is done, answer without calling a tool: a short summary of what you delivered (the path of each file) \
 and the key results. That answer is graded together with your files."""
@@ -267,8 +271,9 @@ TOOLS = [
         " Mentions that share an entity key (or are linked) must agree"
         " after unit conversion; constraints with entity/op/threshold"
         " are evaluated; the done-gate blocks finishing while any hard"
-        " constraint fails or is unverified. Call this before finishing"
-        " and fix what it reports.",
+        " constraint fails or is unverified. Optionally include workbook"
+        " cells (file/sheet/cell/kind/text/expect_formula) for formula"
+        " audit. Call this before finishing and fix what it reports.",
         ["ledger"],
         ledger={"type": "object"},
     ),
@@ -1607,8 +1612,8 @@ class Agent:
     shown = {
         k: report[k]
         for k in (
-            "ok", "gate_allows_finish", "blockers", "findings", "results",
-            "summary",
+            "ok", "gate_allows_finish", "blockers", "findings",
+            "formula_findings", "results", "summary",
         )
     }
     return clip(json.dumps(shown, indent=1))
