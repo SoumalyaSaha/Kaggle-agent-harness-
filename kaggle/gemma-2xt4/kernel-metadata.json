@@ -5,8 +5,9 @@
   "language": "python",
   "kernel_type": "notebook",
   "is_private": true,
+  "enable_gpu": true,
   "enable_internet": true,
-  "accelerator": "GPU_T4_X2",
+  "machine_shape": "NvidiaTeslaT4",
   "dataset_sources": [
     "jdcguy/ledgermesh-gemma-4-26b-q4a"
   ],
