@@ -166,16 +166,31 @@ Nothing is claimed that was not run.
   artifacts — credit-bound pipeline proof. Run 2 (new key, `/mnt/d/ple`):
   **evaluator RuntimeError ×3, unmeasured** (`docker compose down`
   `getwd: no such file or directory` on the `/mnt/d` starter tree).
-  Run 3 (new key, `~/ple`): **in progress at this commit** — results
-  land in `~/ple/runs/ledgermesh-dev-<ts>/results.json`; this section
-  will be amended with its score/time/tokens in the next commit.
-  Scores so far measure credits/plumbing, not harness quality.
-- **Ablation status:** funded-vs-unfunded same-task pair = run 1 (0.000,
-  unfunded) vs run 3 (pending). Gate on/off and model A/B ablations
-  deferred until a run completes with headroom; planned matrix and
-  commands are in `scripts/dev_eval.sh` usage. Rough GLM dev cost from
-  probes: ~$0.85/M blended tokens → full dev set likely tens of dollars
-  (estimate, unmeasured at scale).
+  Run 3 (new key, `~/ple`, amended in the following commit): measured
+  **0.000 in 2198 s**, tokens input 721,371 (602,304 cache-read) /
+  output 19,856. Post-run forensics: the graded `solution.py` is
+  **byte-identical to the task template** (536 B, same md5) — the agent
+  never modified the deliverable despite ~10 `write_file` mentions in
+  its trajectory — and **`verify_ledger` was never called** (0 mentions
+  in trajectory; done-gate never engaged). Failure mode is agent
+  behaviour (exploration without an early deliverable), not infra.
+  **Credits are now exhausted** (affordability probe after run 3:
+  "can only afford 46") — GLM spend is STOPPED pending a top-up; the
+  funded-vs-unfunded pair (run 1: 0.000/539 s/28.9k tokens vs run 3:
+  0.000/2198 s/741k tokens) shows plumbing works at both budgets but
+  no quality signal yet.
+- **Harness change from run-3 forensics:** the done-gate now also
+  refuses a finish (once, via the warned-signature bound) when
+  `verify_ledger` has **never been called** in the run — previously a
+  model could finish with the gate never engaging. Unit-tested
+  (74 tests total). Needs one kit-check confirmation after the next
+  top-up (smoke tasks will take one extra nudge turn).
+- **Ablation status:** gate on/off and model A/B ablations deferred
+  until credits allow a completing run; planned matrix and commands
+  are in `scripts/dev_eval.sh` usage. **Top-up sizing (estimate):**
+  run 3 alone burned 741k tokens; a full 29-task GLM dev pass at that
+  rate is ~20M+ tokens — budget tens of dollars, not dollars
+  (unmeasured at scale; cache pricing varies).
 - Repo hygiene re-verified: no `artifacts/`, `runs/`, dataset files, or
   traces in this repo; dev artifacts live only in `~/lm-dev-entry`.
 

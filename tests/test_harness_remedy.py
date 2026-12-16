@@ -59,6 +59,15 @@ class TestShrinkForCredits(unittest.TestCase):
         a.output_ceiling = 128
         self.assertFalse(a.shrink_for_credits("402"))
 
+    def test_gate_blocks_until_first_verify_call(self):
+        a = self.agent()
+        # Never called: gate reports the missing verification.
+        self.assertIn("has not been called", a._gate_blockers())
+        # A clean verification clears the blockers.
+        a.verify_ledger({"ledger": {"mentions": [], "constraints": []}})
+        self.assertTrue(a._ledger_called)
+        self.assertEqual(a._gate_blockers(), "")
+
     def test_retry_after_from_message(self):
         err = ("402 in_flight_budget_exhausted ... "
                "'Retry-After': '120'}")

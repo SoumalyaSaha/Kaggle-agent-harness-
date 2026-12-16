@@ -24,7 +24,7 @@ problems remain.
 | Spreadsheet formula audit (`ledgermesh/formulas.py`, via ledger `cells`) | Done, tested |
 | Proof-carrying assurance card (`ledgermesh/assurance.py`) | Done, tested |
 | Dev-set run producing `artifacts/` | **Not done — blocked** (no sponsored-model access; see HANDOFF.md) |
-| Model A/B on dev tasks | In progress (GLM dev entry passes full kit check incl. smoke+MCP; dataset downloaded; first real-task evals are credit/plumbing-bound — see HANDOFF.md session 5) |
+| Model A/B on dev tasks | Blocked on credits (GLM entry passes full kit check incl. smoke+MCP; funded real-task run measured 0.000 — agent never wrote the deliverable or called verify_ledger; OpenRouter balance exhausted, afford 46 — see HANDOFF.md session 5) |
 | Geometry verifier, Work IR, CEGIS repair, metamorphic fuzz, governor, scheduler, bandit | Planned (see HANDOFF.md roadmap) |
 
 ## Dev model (local only — GLM-5.2 via OpenRouter)

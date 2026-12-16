@@ -865,6 +865,7 @@ class Agent:
     # call ("" when the last report was clean) and the blocker signatures
     # already shown to the model, so each distinct failure warns once.
     self._ledger_blockers = ""
+    self._ledger_called = False
     self._gate_warned: set[str] = set()
     self._gate_on = os.environ.get("LEDGERMESH_DONE_GATE", "hard") != "off"
 
@@ -1647,6 +1648,17 @@ class Agent:
     """
     if not self._gate_on:
       return ""
+    if not self._ledger_called:
+      # Measured on a real dev task: the model can finish without ever
+      # calling verify_ledger, leaving the gate nothing to check. Refuse
+      # once (the warned-signature set bounds this to a single nudge)
+      # until at least one verification has run.
+      return (
+          "LedgerMesh: verify_ledger has not been called yet in this"
+          " run. Call it with your ledger (mentions for every quantity"
+          " that appears in more than one file, plus every hard"
+          " constraint) and fix what it reports before finishing."
+      )
     return self._ledger_blockers
 
   def verify_ledger(self, args: dict[str, Any]) -> str:
@@ -1668,6 +1680,7 @@ class Agent:
           " constraints (id, kind, description, entity, op, threshold,"
           " threshold_unit)"
       )
+    self._ledger_called = True
     try:
       report = lm_verifiers.verify_ledger(payload)
     except (KeyError, TypeError, ValueError) as exc:
