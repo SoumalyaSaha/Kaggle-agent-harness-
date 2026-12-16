@@ -86,6 +86,49 @@ Nothing is claimed that was not run.
   (ledger SHA-256 over canonical JSON + card self-hash; tamper-evident,
   explicitly not a signature). **Tests: 67/67 pass.**
 
+## Update — HF token stored (still 403); GLM synthetic E2E partial, credits-bound (2026-12-16, session 4)
+
+- **HF token stored in WSL `~/.bashrc` only** (`export HF_TOKEN=…`,
+  length 37 verified in env; the value is recorded nowhere in this repo,
+  HANDOFF, or logs). It loads correctly alongside `OPENROUTER_API_KEY`
+  (length 73). **Security note:** the token arrived via chat plaintext —
+  rotate it on Hugging Face after dataset access is granted, since this
+  transcript should be treated as exposed.
+- **Dataset download STILL `403 GatedRepoError`** with the new token
+  (4th measurement; WSL venv python, `tasks/lv-cable-sizing/instruction.md`):
+  "you are not in the authorized list". The token authenticates; the
+  account behind it has no dataset grant. Operator fix: open
+  <https://huggingface.co/datasets/google/physical-engineerings-last-exam>
+  while signed in as that account, accept terms / Request access, wait
+  for approval, then re-test one download. Until then `eval/run.py`
+  cannot fetch dev tasks. No workaround was attempted.
+- **Docker WSL integration still OFF** (stub `docker`, no socket) —
+  `kit check`/`eval/run.py` remain blocked at the Docker stage. Fix
+  unchanged: Docker Desktop → Settings → Resources → WSL Integration →
+  enable Ubuntu → Apply & Restart.
+- **GLM synthetic E2E (new dev tooling, no Docker/HF):**
+  `scripts/fake_run.sh` + `scripts/fake_eval.py` run the real harness
+  loop on the host against OpenRouter GLM-5.2 with a fake serve-protocol
+  evaluator and one synthetic bearing-pressure instruction (180 kPa
+  demand vs 200 kPa allowable; requires calc.py, report.md in kPa+psi,
+  and a `verify_ledger` call). Measured run 1: first model call →
+  **402 insufficient credits** ("requested up to 32000 tokens, but can
+  only afford 714"). Harness gained a `shrink_for_credits` remedy
+  (402 → halve ceiling / half the affordable count; unit-tested in
+  `tests/test_harness_remedy.py`). Measured run 2 (with remedy):
+  4 successful model calls (usage reported), model read `inputs.md`
+  via `read_file`, then finished prematurely with a text-only stub
+  under the tiny ceiling — no deliverable files, `verify_ledger` never
+  reached. **Root cause: OpenRouter balance affords only hundreds of
+  tokens per request** (probe spend to date ≈ $0.0003; a full synthetic
+  run needs cents). Operator fix: add credits, then
+  `bash scripts/fake_run.sh`. The loop itself (streaming, tool calls,
+  read_file, 402 remedy, done path) is proven working; ledger/gate
+  behaviour under GLM remains unmeasured until credits exist.
+- **Tests: 70/70 pass** (07 assurance + 03 remedy added this round).
+  `submission.yaml` still declares the sponsored placeholder; nothing
+  from dev runs is submittable.
+
 ## Repositories
 
 - This repo: `https://github.com/SoumalyaSaha/Kaggle-agent-harness-`,

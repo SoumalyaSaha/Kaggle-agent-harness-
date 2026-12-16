@@ -1158,6 +1158,8 @@ class Agent:
         await self.record(reply)
         return reply
       except openai.APIStatusError as exc:
+        if exc.status_code == 402 and self.shrink_for_credits(str(exc)):
+          continue
         if exc.status_code == 400 and await self.remedy(str(exc)):
           continue
         if not (exc.status_code in (408, 409, 429) or exc.status_code >= 500):
@@ -1220,6 +1222,31 @@ class Agent:
         or self.drop_effort(error)
         or self.shrink_output(error)
     )
+
+  def shrink_for_credits(self, error: str) -> bool:
+    """Lowers `output_ceiling` after a 402 (insufficient credits).
+
+    Some gateways (e.g. OpenRouter) reject a request whose requested
+    max_tokens the remaining balance cannot afford, naming the affordable
+    count ("can only afford 714"). Halving (or using half the affordable
+    count, leaving headroom for prompt tokens) lets the call retry at a
+    size the balance accepts instead of failing the task.
+
+    Args:
+      error: The 402 error message string.
+
+    Returns:
+      `True` if `output_ceiling` was reduced, else `False`.
+    """
+    afford = re.search(r"afford (\d+)", error)
+    if afford:
+      new = max(128, int(afford.group(1)) // 2)
+    else:
+      new = self.output_ceiling // 2
+    if new < 128 or new >= self.output_ceiling:
+      return False
+    self.output_ceiling = new
+    return True
 
   def use_responses(self, error: str) -> bool:
     """Switches to the Responses API if a Chat Completions 400 points there.

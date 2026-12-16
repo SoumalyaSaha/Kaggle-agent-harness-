@@ -24,7 +24,7 @@ problems remain.
 | Spreadsheet formula audit (`ledgermesh/formulas.py`, via ledger `cells`) | Done, tested |
 | Proof-carrying assurance card (`ledgermesh/assurance.py`) | Done, tested |
 | Dev-set run producing `artifacts/` | **Not done — blocked** (no sponsored-model access; see HANDOFF.md) |
-| Model A/B on dev tasks | Not done (blocked; GLM API/tool-calls verified live — OpenRouter 200s; kit build blocked on Docker WSL integration, see HANDOFF.md) |
+| Model A/B on dev tasks | Not done (blocked; GLM API/tool-calls verified live — OpenRouter 200s; synthetic host E2E partial, credits-bound; kit build blocked on Docker WSL integration, HF dataset still 403 — see HANDOFF.md) |
 | Geometry verifier, Work IR, CEGIS repair, metamorphic fuzz, governor, scheduler, bandit | Planned (see HANDOFF.md roadmap) |
 
 ## Dev model (local only — GLM-5.2 via OpenRouter)
