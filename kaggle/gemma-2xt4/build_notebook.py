@@ -182,27 +182,39 @@ def _inject_tools(payload):
 def _parse_tool_call(text):
     if not text:
         return None
-    m = re.search(r'\{.*"tool_call"\s*:\s*\{.*\}\s*\}', text, re.S)
-    if not m:
-        m = re.search(r'\{.*"name"\s*:\s*"[^"]+".*"arguments"\s*[:\{].*\}', text, re.S)
-    if not m:
-        return None
-    blob = m.group(0)
-    try:
-        obj = json.loads(blob)
-    except Exception:
+    # strip common chat-template noise
+    cleaned = re.sub(r'<\|[^|>]+\|>', ' ', text)
+    candidates = []
+    # try fenced json first
+    for m in re.finditer(r'```(?:json)?\s*(\{.*?\})\s*```', cleaned, re.S):
+        candidates.append(m.group(1))
+    # then any JSON object start
+    for m in re.finditer(r'\{', cleaned):
+        s = cleaned[m.start():]
+        # try progressively larger substrings ending at }
+        depth = 0
+        for i, ch in enumerate(s):
+            if ch == '{':
+                depth += 1
+            elif ch == '}':
+                depth -= 1
+                if depth == 0:
+                    candidates.append(s[:i+1])
+                    break
+    for blob in candidates:
         try:
-            obj = json.loads(blob[:blob.rfind('}')+1])
+            obj = json.loads(blob)
         except Exception:
-            return None
-    tc = obj.get("tool_call") or obj
-    name = tc.get("name")
-    args = tc.get("arguments")
-    if not name:
-        return None
-    if not isinstance(args, str):
-        args = json.dumps(args or {}, ensure_ascii=False)
-    return {"id":"call_1","type":"function","function":{"name":name,"arguments":args}}
+            continue
+        tc = obj.get("tool_call") or obj
+        name = tc.get("name")
+        args = tc.get("arguments")
+        if not name or not isinstance(tc, dict):
+            continue
+        if not isinstance(args, str):
+            args = json.dumps(args or {}, ensure_ascii=False)
+        return {"id":"call_1","type":"function","function":{"name":name,"arguments":args}}
+    return None
 
 def _upstream_json(url, payload=None, timeout=180):
     data = json.dumps(payload).encode() if payload is not None else None
