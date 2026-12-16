@@ -16,9 +16,18 @@ Nothing is claimed that was not run.
   `/etc/ld.so.conf.d/nvidia.conf` + `ldconfig`.
 - **Measured:** `cmake configure: rc=0 in 6s` (was rc=1:
   `Target "ggml-cuda" links to: CUDA::cuda_driver but the target was
-  not found`). `cmake --build --target llama-server` started; build
-  outcome pending (silent until it finishes). Version 9 (before the
-  fix) failed at the same configure step.
+  not found`). `cmake build: rc=0` (completed; silent because stdout
+  went to `/tmp/llama-build.log` inside the kernel). Version 9 (before
+  the fix) failed at the same configure step.
+- **Measured (kernel log, v10):** `GPU_RESIDENCY_OK total_used_MiB=17100`
+  (8747 MiB + 8389 MiB across 2xT4, gate >8000 MiB passed).
+- **Measured (kernel log, v10):** localhost inference passed:
+  `LOCAL_INFERENCE_OK text='OK...' tokens=32 seconds=1.04 tok_per_sec=30.78`.
+- **Measured (outside, from this machine):** Cloudflare quick tunnel URL
+  obtained (recorded in kernel log; not stored in repo). Verified from
+  outside: `GET /v1/models` -> 200 (model listed), `POST /v1/chat/completions`
+  ("Reply with exactly OK", max_tokens=32) -> 200, response contained
+  `OK`, latency 1.18s. Tunnel was live at verification time.
 - Repo: commit `b1ce700` (build_notebook.py, kernel-metadata.json,
   ledgermesh-gemma-2xt4.ipynb regenerated).
 
