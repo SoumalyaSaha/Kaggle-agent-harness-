@@ -2351,6 +2351,20 @@ class Agent:
             "short (<= ~600 characters) and use append=true for further "
             "parts, or write the file with bash."
         )
+      target = self.path(str(args.get("path", "") or ""))
+      roots = [self.session.workdir, self._project_dir, "/tmp"]
+      if self._deliverable_path:
+        roots.append(self._deliverable_path)
+      if not any(
+          r and (target == r or target.startswith(r.rstrip("/") + "/"))
+          for r in roots
+      ):
+        # Measured on v18: after valid writes the model mutated the path
+        # (/app3, /appn) and kept writing outside the workspace.
+        return (
+            f"error: refusing to write outside the workspace: {target}; "
+            f"write under {self.session.workdir}"
+        )
       if name == "write_file" and self._deliverable_path:
         target = self.path(str(args.get("path", "") or ""))
         want_ext = self._deliverable_path.rsplit(".", 1)[-1]

@@ -717,3 +717,11 @@ Smoke #17 (run ledgermesh-gemma-20261217-162551, data-hall-mep-routing): score 0
 Root cause (reproduced offline, no GPU): the model emitted `write_file` JSON truncated at the 512-token cap with a RAW NEWLINE inside the content string. Strict JSON parsing rejected it, the salvage comma-fallback cut at the last comma, so the salvaged call had only `path`; every write then failed with `TypeError: Agent.write_file() missing 1 required positional argument: 'content'` and the model repeated the identical call 25 times until the 250k input cap.
 
 Fixes: `json.loads(..., strict=False)` in the salvage (keeps truncated content); write_file with empty content returns an actionable error instead of executing; a repeat guard blocks the same exact call after two identical failures; the trailing reminder now asks for <= ~600 characters of content per write with append=true. Tests: 87 passed.
+
+## Smoke #18 on v18 (run ledgermesh-gemma-20261217-163904, data-hall-mep-routing): writes and grading now work
+
+Measured: score 0.000, status ok, 190 s, tokens input 271,085 / output 7,616, 25 turns, tool calls exec 1 + read_file 2 + write_file 11, writes 11, verify_ledger 0, deliverable captured `output/solution.py` 1045 B (graded: `ERR_NO_OUTPUT`, script wrote no file at the output path). Compared with smoke #17: writes 0 -> 11 and a graded deliverable 0 -> 1045 B. The salvage now keeps content, so writes execute.
+
+Remaining defects: after three valid writes the model mutated the path (/app3, /appn) and wrote outside the workspace; verify_ledger was never called because the 250k input budget stopped the run first.
+
+Fixes: write/edit paths outside the workspace (workdir, project dir, /tmp, deliverable path) are refused with an error; dev LM_VERIFY_BY_TURNS 8 -> 4 so the verify checkpoint comes earlier. Tests: 89 passed.

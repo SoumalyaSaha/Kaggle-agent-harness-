@@ -55,6 +55,9 @@ class _FakeSession:
     async def log(self, text):
         pass
 
+    async def write_file(self, path, data, append=False):
+        return len(data)
+
 
 class TestRepeatGuard(unittest.TestCase):
     def test_same_failing_call_is_not_executed_again(self):
@@ -74,6 +77,22 @@ class TestRepeatGuard(unittest.TestCase):
         asyncio.run(a.run_tool("write_file", {"path": "x.py"}))
         r = asyncio.run(a.run_tool("write_file", {"path": "y.py"}))
         self.assertNotIn("already failed", r)
+
+    def test_write_outside_workspace_blocked(self):
+        # Measured on v18: the model mutated the path (/app3, /appn) and
+        # kept writing outside the workspace.
+        a = harness.Agent(_FakeSession())
+        a._read_done = True
+        r = asyncio.run(a.run_tool(
+            "write_file", {"path": "/etc/passwd", "content": "x"}))
+        self.assertIn("outside the workspace", r)
+
+    def test_write_inside_workspace_allowed(self):
+        a = harness.Agent(_FakeSession())
+        a._read_done = True
+        r = asyncio.run(a.run_tool(
+            "write_file", {"path": "out.txt", "content": "x"}))
+        self.assertIn("now holds", r)
 
 
 class TestShimMessages(unittest.TestCase):
