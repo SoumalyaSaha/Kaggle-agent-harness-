@@ -543,3 +543,11 @@ Step 2 (turn-2 fixes, all in harness.py unless noted; measured failure they addr
 - Verification: py_compile OK, bash -n OK, `PYTHONPATH=. uv run --with pytest --with openai --with websockets pytest tests/test_harness_remedy.py -q` -> 10 passed.
 
 Tunnel (v14) still answered /v1/models 200 at fix time; governed smoke rerun on v14 launched immediately to validate before kernel expiry, then v15 push follows.
+
+## Smoke rerun with turn-2 fixes on v14 (run ledgermesh-gemma-20261217-095737): read-first works, turn-2 still 502
+
+Measured (results.json 2026-12-17T10:05:39Z): score 0.0, status `harness: NonZeroAgentExitCodeError`, seconds 280, tokens input 6391 / output 1024, reward 0.0, artifacts empty.
+Trajectory (2 steps): step 2 is a successful `read_file` of task.md (20,962 bytes) — the read-before-write gate changed first action from the previous 12-byte stub write_file to a real read. No writes, verify_ledger 0 calls.
+Turn 2 then failed on every retry with the same exact 502 lines (`again in 5s/15s/30s/60s/120s`, final ray_id a6b5193bb9eb14c8 at 10:03:33Z) until the harness gave up. Output tokens exactly 1024 = the new cap, consistent with earlier probes showing the model echoing template tokens instead of stopping (generation runs to max_tokens), so at 1024/call each request takes ~50 s+ prefill/generation and crosses the Cloudflare origin timeout on the longer turn-2 prompt. Cap lowered to 512 for the v15 smoke (dev_gemma_eval.sh). Tunnel /v1/models still 200 after the run (origin alive; timeout is per-request).
+
+Next: v15 kernel (regenerated notebook with SHIM_REQ/SHIM_RES logging), re-prove GPU mem + localhost tok/s + external tool-call, rerun governed smoke at cap 512.
