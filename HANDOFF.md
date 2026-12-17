@@ -473,3 +473,28 @@ cleared; measure ledger precision/recall against hand-checked ledgers on
 5. Implement roadmap items in order of expected score impact
    (formula audit → assurance card → append-only prefix), each with tests
    and a measured dev-subset delta before adoption.
+## Gemma v14: tunnel live, external tool-call proof, dev smoke blocked on first model call (502)
+
+Kernel v14 (keepalive 11 h) is READY on Kaggle 2xT4.
+
+Measured (v14 log capture, C:/Users/soumalyasaha/tmp_probe2/v14_stream.txt):
+- `cmake build: rc=0 in 2175s`
+- `GPU_RESIDENCY_OK total_used_MiB=17100` (8747 + 8389 MiB)
+- `LOCAL_INFERENCE_OK ... tok_per_sec=29.71`
+- `TOOL_CALL_GATE status=200 time=1.30s tool_calls=[{"id": "call_1", "type": "function", "function": {"name": "calculator", "arguments": "{\"expr": \"2+2\"}"}}]` then `TOOL_CALL_OK name=calculator`
+- `TUNNEL_URL=https://solutions-partners-welfare-andrea.trycloudflare.com`
+- `READY base_url=https://solutions-partners-welfare-andrea.trycloudflare.com/v1`
+
+External verification from this machine (C:/Users/soumalyasaha/tmp_probe2/tunnel_verify_v14.txt and live probes):
+- `GET <base>/v1/models` -> 200, model list contains the Gemma 4 26B Q4 GGUF.
+- Plain `POST <base>/v1/chat/completions` -> 200 (Gemma live).
+- Tool-call probe: `POST <base>/v1/chat/completions` with `tools=[calculator]` and prompt "Call the calculator tool to compute 2+2. Do not answer directly." -> 200, `tool_calls=[{"id":"call_1","function":{"name":"calculator","arguments":"{\"expr\": \"2+2\"}"}}]`, `content=None`, `finish_reason=tool_calls`, time 1.99 s. The in-notebook OpenAI shim (port 8000 -> llama-server port 8001) is working through the tunnel.
+
+Dev smoke (heat-rejection-life-cycle-cost, governed caps: LM_MAX_INPUT_TOKENS=250000, LM_EARLY_WRITE_TURNS=6, LM_STOP_NO_WRITE_TURNS=12, LM_VERIFY_BY_TURNS=8, LM_APPEND_ONLY_PREFIX=1) still fails at the FIRST model call: the harness logs `harness: model call failed (Error code: 502 - {...Cloudflare 5xx...})` and the run records `not started: your harness exited before its model produced any output`, score 0.000. Exact failing lines from run attempt agent logs (e.g. /home/soumalyasaha/ple/runs/ledgermesh-gemma-20261217-060735/attempt1/jobs/dev/heat-rejection-life-cycle-cost__*/agent/ledgermesh-gemma.txt and serve.log):
+`harness: model call failed (Error code: 502 - 'https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-502/' ...)`
+`harness gave up: InternalServerError: Error code: 502 - {...ray_id... owner_action_required: True 'what_you_should_do': '**Wait and retry.** ...}`
+i.e. Cloudflare returned origin_bad_gateway (origin overloaded/misconfigured) for the dev harness's first model request. Direct probes of the same endpoints (plain chat, tools=[read_file], tools=[calculator], system+instruction, 7 harness tools + instruction) all succeeded in ~3-10 s, so the failing request is request-specific; shim request/response logging (SHIM_REQ/SHIM_RES prints) was added to kaggle/gemma-2xt4/build_notebook.py and will appear in kernel logs only after the next kernel rebuild (llama.cpp rebuild ~35-40 min, kernel v15).
+
+HF token propagation for WSL: HF_TOKEN is in the Windows session env; copied to /mnt/c/Users/soumalyasaha/hf_token.txt; `bash /mnt/c/Users/soumalyasaha/tmp_probe2/hf.sh` exports it in WSL; HF_TOKEN also added to /home/soumalyasaha/lm-dev-gemma.env (local only, not in repo).
+
+Next: after kernel v15 (with shim request logging) rebuild, rerun the governed Gemma dev smoke to capture the failing request, then volume batch on the 29 dev tasks.

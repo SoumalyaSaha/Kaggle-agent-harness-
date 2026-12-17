@@ -241,6 +241,7 @@ class H(BaseHTTPRequestHandler):
         except Exception:
             self._send(400, {"error":"bad json"}); return
         if self.path.rstrip('/').endswith('/chat/completions'):
+            print('SHIM_REQ path=%s tools=%d msgs=%d' % (self.path, len(payload.get('tools') or []), len(payload.get('messages') or [])), flush=True)
             p2, had_tools = _inject_tools(payload)
             try:
                 st, out = _upstream_json(UPSTREAM_BASE + self.path, p2, timeout=300)
@@ -257,6 +258,7 @@ class H(BaseHTTPRequestHandler):
                         out['choices'][0]['finish_reason']='tool_calls'
                 except Exception:
                     pass
+            print('SHIM_RES status=%s finish=%s tc=%s' % (st, (out.get('choices') or [{}])[0].get('finish_reason'), [ (c.get('function') or {}).get('name') for c in ((out.get('choices') or [{}])[0].get('message') or {}).get('tool_calls') or [])]), flush=True)
             self._send(st, out); return
         try:
             st, out = _upstream_json(UPSTREAM_BASE + self.path, payload, timeout=300)
