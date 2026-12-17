@@ -1555,13 +1555,30 @@ class Agent:
     # Cloudflare tunnel origin timeout (502 on turn 2 of the measured
     # smoke). Short tool arguments per turn; append large files in parts.
     cap = int(os.environ.get("LM_MAX_OUTPUT_TOKENS", "512"))
+    # Trailing JSON-only reminder (measured on v16: with the full system
+    # prompt the model answers in prose and never emits a shim tool call;
+    # a final user reminder flips it to a tool_call in ~1.5 s).
+    send_messages = list(messages)
+    if tool_choice == "auto" and self.tools:
+      send_messages.append({
+          "role": "user",
+          "content": (
+              "IMPORTANT: Your reply MUST be exactly one JSON object and "
+              "nothing else: "
+              '{"tool_call":{"name":"<tool_name>","arguments":{...}}}. '
+              "No prose, no markdown, no code fences. Your first action "
+              "must be a tool call: read_file on the task brief file in "
+              "the workdir, or bash ls of the workdir. Do not explain "
+              "your plan."
+          ),
+      })
     # Stop at chat-template tokens: measured probes show this model family
     # echoes <|im_end|>/<|im_start|> and keeps generating fake turns instead
     # of emitting EOS, so generation otherwise runs to the cap (~50 s/call,
     # crossing the tunnel origin timeout on longer prompts -> 502).
     completion = await client.chat.completions.create(
         model=MODEL,
-        messages=marked(messages),
+        messages=marked(send_messages),
         tools=self.tools,
         tool_choice=tool_choice,
         stop=["<|im_end|>", "<|im_start|>", "<|end_of_turn|>", "<end_of_turn>"],

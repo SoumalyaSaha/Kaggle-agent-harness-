@@ -568,3 +568,15 @@ Measured from v15 log stream (deduped, C:/Users/soumalyasaha/tmp_probe2/v15_stre
 Fix (verified in code before any push): SHIM_RES one-liner rewritten as plain sequential statements (`_ch/_msg/_names` then print). Regenerated ledgermesh-gemma-2xt4.ipynb and compiled EVERY code cell locally: cell 1 OK, cell 2 OK, cell 3 OK (9783 chars), cell 4 OK, cell 5 OK, `CELLS_BAD=0`. v16 pushed only after this compile check passed.
 
 GPU quota remaining: not measurable via kaggle CLI (no quota endpoint exposed there); check the Kaggle web UI account quota. Measured consumption this episode: v14 run (~266+ min alive at last capture) + v15 run (~44 min to failure incl. 2157 s build). Do not claim a remaining-hours number without the UI/API figure.
+
+## Smoke #3 on v16 (cap 512 + EOS stop), run ledgermesh-gemma-20261217-121310: 0 tool calls — model prose, shim evidence + proven reminder fix
+
+Measured (results.json 2026-12-17T12:18:50Z): score 0.0, status ok, seconds 283, tokens input 29041 / output 1599, reward 0.0, artifacts empty, deliverable 0 bytes. Trajectory: 2 steps, step 2 is prose text only; tool_counts {} — **0 tool calls executed, 0 writes, verify_ledger 0**.
+
+SHIM_REQ/SHIM_RES from kernel log (v16_smoke_stream.txt) during the smoke are the root-cause evidence:
+- Turns at msgs=2,4,6,8: `SHIM_RES status=200 finish=length tc=[]` every time — the model never emitted a parseable shim tool_call; it answered in prose (agent final text is a markdown plan with bash/read_file suggestions in code fences). Harness treated each as length-truncated text and nudged continue.
+- Turn at msgs=10: repeated `SHIM_REQ ... msgs=10` with no SHIM_RES (intervals 6/16/30/62/122 s = retry waits), harness gave up with the 502 origin_bad_gateway lines, serve completed via summary fallback.
+
+External A/B probe (same SYSTEM + instruction + 5 tools through the tunnel): BASE -> prose plan, tool_calls null, 12.3 s. With one trailing user reminder ("reply MUST be exactly one JSON object ... first action must be a tool call") -> `tool_calls=[{"name":"read_file","arguments":"{\"path\": \"task.md\"}"}]`, finish=tool_calls, 1.5 s. Fix implemented client-side in harness.py `_read_nonstream` (trailing reminder appended when tool_choice=auto and tools present; py_compile OK). No kernel rebuild needed.
+
+EOS stop re-verified on v16 externally: plain prompt with stop list -> content exactly 'OK', finish=stop, 0.76 s.
