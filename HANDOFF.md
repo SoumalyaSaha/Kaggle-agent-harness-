@@ -707,3 +707,13 @@ Notes: foundation-strategy hit 34 turns / 272k input tokens; the output-token ca
   4. shim tool-result clip 8000 -> 6000 chars (prompt growth per turn).
   5. per-call usage logging (`ledgermesh: shim usage prompt=... completion=... msgs=... finish=...`).
 - Tests: test_salvage.py extended with shim_messages cases; 16 passed (salvage + remedy).
+
+## Kernel v18 re-proven + smoke #17 (data-hall-mep-routing): salvage loop diagnosed
+
+v18 gates (kernel log): `GPU_RESIDENCY_OK total_used_MiB=17772` (9017+8755 MiB), `LOCAL_INFERENCE_OK tokens=32 seconds=0.99 tok_per_sec=32.48`, `TOOL_CALL_GATE time=1.32s tool_calls=[calculator]`, READY with a new tunnel URL (not recorded here). External re-proof through the tunnel: /v1/models 200; tool probe 200 in 3.03 s with a calculator tool call; ~43 KB prompt (10,035 prompt tokens) 200 in 6.34 s (was 502 at -c 8192); short-generation throughput 53.20 tok/s (256 completion tokens / 4.81 s).
+
+Smoke #17 (run ledgermesh-gemma-20261217-162551, data-hall-mep-routing): score 0.000, status ok, 292 s, tokens input 268,589 / output 12,926, 27 turns, tool calls exec 1 + read_file 2, writes 0, verify_ledger 0, no deliverable (`ERR_NO_SUBMISSION`, submission stub never replaced).
+
+Root cause (reproduced offline, no GPU): the model emitted `write_file` JSON truncated at the 512-token cap with a RAW NEWLINE inside the content string. Strict JSON parsing rejected it, the salvage comma-fallback cut at the last comma, so the salvaged call had only `path`; every write then failed with `TypeError: Agent.write_file() missing 1 required positional argument: 'content'` and the model repeated the identical call 25 times until the 250k input cap.
+
+Fixes: `json.loads(..., strict=False)` in the salvage (keeps truncated content); write_file with empty content returns an actionable error instead of executing; a repeat guard blocks the same exact call after two identical failures; the trailing reminder now asks for <= ~600 characters of content per write with append=true. Tests: 87 passed.

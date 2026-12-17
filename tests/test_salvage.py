@@ -1,3 +1,4 @@
+import asyncio
 import json
 import unittest
 
@@ -25,9 +26,54 @@ class TestSalvageToolCall(unittest.TestCase):
         self.assertIsNotNone(r)
         self.assertEqual(r[0], "write_file")
 
+    def test_raw_newline_in_string_keeps_content(self):
+        # Measured on v18: the model emits raw newlines inside JSON strings;
+        # strict parsing rejected the object and the fallback dropped content.
+        text = ('{"tool_call":{"name":"write_file","arguments":'
+                '{"path":"a.py","content":"line1\nline2')
+        r = harness.salvage_tool_call(text)
+        self.assertIsNotNone(r)
+        self.assertEqual(r[0], "write_file")
+        args = json.loads(r[1])
+        self.assertEqual(args["path"], "a.py")
+        self.assertIn("line1", args["content"])
+
     def test_no_tool_call(self):
         self.assertIsNone(harness.salvage_tool_call("just prose"))
         self.assertIsNone(harness.salvage_tool_call('{"foo":'))
+
+
+class _FakeSession:
+    workdir = "/tmp"
+    mcp_servers = []
+    limits = {}
+    instruction = "do the task"
+
+    def time_left(self):
+        return None
+
+    async def log(self, text):
+        pass
+
+
+class TestRepeatGuard(unittest.TestCase):
+    def test_same_failing_call_is_not_executed_again(self):
+        a = harness.Agent(_FakeSession())
+        a._read_done = True
+        args = {"path": "x.py"}  # no content -> error every time
+        r1 = asyncio.run(a.run_tool("write_file", args))
+        self.assertTrue(r1.startswith("error:"))
+        asyncio.run(a.run_tool("write_file", args))
+        r3 = asyncio.run(a.run_tool("write_file", args))
+        self.assertIn("already failed", r3)
+
+    def test_different_args_reset_the_guard(self):
+        a = harness.Agent(_FakeSession())
+        a._read_done = True
+        asyncio.run(a.run_tool("write_file", {"path": "x.py"}))
+        asyncio.run(a.run_tool("write_file", {"path": "x.py"}))
+        r = asyncio.run(a.run_tool("write_file", {"path": "y.py"}))
+        self.assertNotIn("already failed", r)
 
 
 class TestShimMessages(unittest.TestCase):

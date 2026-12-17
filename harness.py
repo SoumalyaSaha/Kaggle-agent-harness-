@@ -432,7 +432,9 @@ def salvage_tool_call(text: str) -> tuple[str, str] | None:
       part = part[:i]
   for blob in candidates:
     try:
-      obj = json.loads(blob)
+      # strict=False: the model emits raw control characters (newlines)
+      # inside JSON strings, which strict JSON rejects.
+      obj = json.loads(blob, strict=False)
     except Exception:
       continue
     tc = obj.get("tool_call") or obj
@@ -1013,6 +1015,9 @@ class Agent:
     self._read_done = False
     self._read_attempts = 0
     self._json_repairs = 0  # malformed tool_call JSON retries (shim path)
+    self._last_key = ""    # last tool call key, for the repeat guard
+    self._last_was_error = False
+    self._repeat = 0
     self._explore = 0  # successful read_file + bash calls (loop guard)
     self._read_paths: dict[str, int] = {}  # path -> writes count at read
     # Expected deliverable path parsed generically from the instruction
@@ -1808,7 +1813,9 @@ class Agent:
           "IMPORTANT: Your reply MUST be exactly one JSON object and "
           "nothing else: "
           '{"tool_call":{"name":"<tool_name>","arguments":{...}}}. '
-          "No prose, no markdown, no code fences. " + nxt
+          "No prose, no markdown, no code fences. Keep arguments SHORT: "
+          "for write_file at most ~600 characters of content per call, "
+          "append=true for the rest. " + nxt
           + " Do not explain your plan."
       )
       if send_messages and send_messages[-1].get("role") == "user":
@@ -2270,6 +2277,36 @@ class Agent:
     return clip(json.dumps(shown, indent=1))
 
   async def run_tool(self, name: str, args: dict[str, Any]) -> str:
+    """Dispatches a tool call, blocking repeats of the same failing call.
+
+    Measured on v18: a salvaged write_file without content failed and the
+    model repeated the identical call 25 times (250k input tokens). After
+    two identical failures the call is not executed again.
+
+    Args:
+      name: Tool function name.
+      args: Parsed tool arguments dictionary.
+
+    Returns:
+      The tool output or error string.
+    """
+    key = name + "|" + json.dumps(args, sort_keys=True, default=str)
+    if key == self._last_key and self._last_was_error:
+      self._repeat += 1
+    else:
+      self._repeat, self._last_key = 0, key
+    if self._repeat >= 2:
+      return (
+          "error: this exact tool call already failed "
+          f"{self._repeat} times; do not repeat it. Change the arguments "
+          "(e.g. include content and keep it short) or use a different "
+          "tool."
+      )
+    result = await self._run_tool(name, args)
+    self._last_was_error = str(result).startswith("error:")
+    return result
+
+  async def _run_tool(self, name: str, args: dict[str, Any]) -> str:
     """Dispatches a tool call by `name` and returns its clipped text output.
 
     Args:
@@ -2305,6 +2342,14 @@ class Agent:
         return (
             "error: read the task files first (read_file on the task "
             "brief/documents, or bash ls/cat) before writing any file"
+        )
+      if name == "write_file" and not str(args.get("content") or ""):
+        # Measured: a truncated tool call salvaged without its content made
+        # the model repeat the same failing write forever.
+        return (
+            "error: write_file needs both path and content. Keep content "
+            "short (<= ~600 characters) and use append=true for further "
+            "parts, or write the file with bash."
         )
       if name == "write_file" and self._deliverable_path:
         target = self.path(str(args.get("path", "") or ""))
