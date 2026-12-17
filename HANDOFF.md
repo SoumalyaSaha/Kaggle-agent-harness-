@@ -745,3 +745,17 @@ Fix: hard rejection - while the verify checkpoint is active, any tool call other
 Measured: score 0.000, status ok, 262 s, tokens input 285,690 / output 10,396, 23 turns, tool calls exec 1 + read_file 2 + write_file 19, writes 19, **verify_ledger 1** (empty ledger `{"mentions": [], "constraints": []}`), deliverable captured `output/solution.py` 1,183 B, graded `ERR_EXEC` (`SyntaxError: invalid decimal literal` line 40). Smoke checklist: tool calls > 0 yes; write yes; verify_ledger yes; deliverable graded yes; score measured 0.000.
 
 Note: the empty verify_ledger call satisfies the done-gate (nothing to check), so the forced-verify checkpoint correctly did not engage afterwards (0 rejections). The deliverable is still a weak stub from a 4B-active model on a vision task whose PNG inputs reach it as binary text. Harness mechanics are proven; answer quality is the model limit.
+
+## Batch of 5 on v18 (run ledgermesh-gemma-20261217-170620): first non-zero score
+
+Run mean **0.188** over 5 tasks; 5 of 5 left usable artifacts.
+
+| task | score | sec | tok in/out | tool calls | writes | deliverable |
+|---|---|---|---|---|---|---|
+| frame-extension-method | 0.000 | 78 | 261,502/1,413 | exec 1, read 7, write 1 | 1 | submission.zip 125 B |
+| data-center-site-model | 0.000 | 86 | 45,673/2,702 | exec 1, read 2, write 3 | 3 | model.ifc 941 B -> IFC_INVALID (units:no_length_unit) |
+| eor-review-corrections | 0.000 | 105 | 268,866/2,455 | exec 27, read 5, write 1 | 1 | submission.zip 175 B |
+| foundation-strategy | 0.000 | 96 | 269,319/2,192 | exec 23, read 5, write 1 | 1 | submission.zip 136 B |
+| **fire-test-validation-memo** | **0.942308** | 110 | 258,616/2,106 | exec 43, read 2, write 3 | 3 | E119_Companion_Run.xlsx 115 B (rubric judge) |
+
+Notes: 4 tasks stopped at the 250k input cap (exact 250,501 on frame); fire-test is rubric-judged and scored 0.942308 by the Gemma judge through the tunnel. The repeated `ls` calls are the weak model's explore loop; the governor/efficiency work continues.
