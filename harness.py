@@ -1041,7 +1041,7 @@ class Agent:
           except ValueError:
             max_refusals = 1
           if blockers and self._gate_warned.count(blockers) < max_refusals:
-            self._gate_warned.add(blockers)
+            self._gate_warned.append(blockers)
             nudges = 0
             self.messages.append({
                 "role": "user",
