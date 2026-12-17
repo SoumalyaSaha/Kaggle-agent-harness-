@@ -67,6 +67,17 @@ A volume run over all 29 dev tasks was started and stopped on request while the
 dev set was still downloading (no trial had run), so no volume numbers are
 claimed here.
 
+Batch of 5 on the v18 harness (run `20261217-170620`): run mean **0.188**,
+5 of 5 tasks usable.
+
+| task | score | sec | tok in/out | writes | deliverable |
+|---|---|---|---|---|---|
+| frame-extension-method | 0.000 | 78 | 261,502/1,413 | 1 | submission.zip 125 B |
+| data-center-site-model | 0.000 | 86 | 45,673/2,702 | 3 | model.ifc 941 B (IFC_INVALID) |
+| eor-review-corrections | 0.000 | 105 | 268,866/2,455 | 1 | submission.zip 175 B |
+| foundation-strategy | 0.000 | 96 | 269,319/2,192 | 1 | submission.zip 136 B |
+| **fire-test-validation-memo** | **0.942** | 110 | 258,616/2,106 | 3 | E119_Companion_Run.xlsx 115 B |
+
 ### 2.5 Tool-call reliability on the shim path
 
 Across the recorded runs, turns with no parsed tool call split into empty
