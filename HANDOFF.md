@@ -509,3 +509,22 @@ Measured comparison of the failing dev-harness request vs the passing direct pro
 - Request-shape comparison (from harness.py source, `Agent.stream` -> `read()`): the dev harness calls the model with `stream=True` and `stream_options={"include_usage": True}` (harness.py `client.chat.completions.create(..., stream=True, stream_options={"include_usage": True}, ...)`), with tools (bash, read_file, write_file, edit_file, verify_ledger, mcp_find, mcp_call) and tool_choice="auto". The in-notebook tool shim only implements non-streaming JSON (`_upstream_json` does `json.loads` on the response), so for a streaming request the shim hangs reading the SSE stream from llama-server; the Cloudflare tunnel origin then times out (~60 s) and returns 502. Passing probes (all without `stream`): plain chat (1.34 s), tools=[calculator] (1.99 s, tool_calls=[calculator {"expr":"2+2"}]), tools=[read_file] (2.7 s, tool_calls=[read_file path=...]), harness SYSTEM + task instruction, 7 harness tools + task instruction (3.8-6.7 s) — none set stream or stream_options.
 - Client-side fix applied (no kernel rebuild; dev entry is regenerated from the repo by scripts/dev_gemma_eval.sh): harness.py now uses a non-streaming chat completion when MODEL_BASE_URL is set (env of the shim-based dev entry). Added `Agent._read_nonstream` (non-streaming create, populate Reply from message.content/tool_calls, finish_reason, usage, and the post-stream call id/name normalization) and a branch in `read()` that dispatches to it when MODEL_BASE_URL is set. The native streaming path (no MODEL_BASE_URL) is unchanged, preserving the declared Neon/Opus native tool format support.
 - py_compile of harness.py: SYNTAX_OK.
+
+## Governed Gemma smoke measured (run ledgermesh-gemma-20261217-093409): completes, score 0.000, empty deliverable
+
+Run: `bash scripts/dev_gemma_eval.sh --tasks heat-rejection-life-cycle-cost --trials 1` against v14 tunnel.
+Measured result (results.json, date 2026-12-17T09:42:14Z):
+- score 0.0, reward 0.0, measured true, complete true, status ok, seconds 319
+- tokens: input 12768, output 3616
+- artifacts: empty (0 files, 0.0 MiB); export refused: `nothing this task's grader reads: no file under files/`
+- deliverables/capture.json: files {} (0 bytes exported)
+
+Trajectory (agent/trajectory.json, 3 steps):
+- Step 2 (only real tool call): 1x write_file, path `/filesystem/final_batch4__mechanical_task3_ct_heat_lcc__blind/CT_CALC_CUP_v1.xlsx`, bytes 12, result ok (1.7 s). That is the wrong deliverable path (task requires `output/submission.zip`) and a 12-byte stub.
+- verify_ledger calls: 0. read_file/bash/edit_file calls: 0.
+- Step 3 final message: hallucinated template text claiming many writes (file sizes 172..7022 bytes) — no actual tool calls executed for those.
+- After step 2, the next model call failed repeatedly: exact lines `harness: model call failed (Error code: 502 - 'https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-502/' ...); again in 5s / 15s / 30s / 60s / 120s`, then `harness error after its summary: InternalServerError: Error code: 502 - {... 'origin_bad_gateway' ... ray_id a6b4f7fe0bd80186, timestamp 2026-12-17T09:40:52Z ...}` and `done after 1 request(s)`, serve status=completed.
+
+Failure class: plumbing works for the first non-streaming tool call (stream=True was the v14 first-call killer; fixed client-side, commits ea87646 + 990fc4c, both pushed), but the loop breaks on turn 2: (a) model emits a stub write_file instead of reading task.md, (b) turn-2 generation (large write_file arguments) exceeds the Cloudflare tunnel origin timeout -> 502 origin_bad_gateway on every retry, (c) model hallucinates subsequent tool results as plain text. Dev score remains 0.000. Volume batch NOT started: smoke did not produce a usable deliverable, so per protocol the batch gate is not met.
+
+Next fixes for the new kernel session (v15, shim logging already in build_notebook.py): cap Gemma max_output_tokens for dev (short tool arguments per turn, append in parts), enforce read-first behavior via prompt/governor (no write before read), and capture SHIM_REQ/SHIM_RES for the turn-2 request. Declared-model (Neon/Opus native, no shim) compatibility gate remains queued and unrun.
