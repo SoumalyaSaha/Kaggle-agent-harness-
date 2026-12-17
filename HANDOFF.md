@@ -695,3 +695,15 @@ Notes: foundation-strategy hit 34 turns / 272k input tokens; the output-token ca
 - `WRITEUP.md` skeleton with measured sections filled (runtime gates, verifier quality, ablation, small-batch runs) and placeholders for the volume batch, cost and failure breakdown.
 - `scripts/make_figures.py` renders figures from measured data: fig1 runtime gates (GPU memory per GPU 8747/8389 MiB, total 17772 MiB, 29.76 tok/s), fig2 verifier mutation detection (6/7 detected, 1 missed), fig3 cost per task from run results.json files. `figures/fig1_runtime.png` and `figures/fig2_verifier.png` generated.
 - Repo scrub re-checked: no concrete tunnel URL (only regex/doc mentions), no API keys or tokens tracked.
+
+## Volume batch stopped (user request) + tc=[] diagnosis
+
+- Volume batch (29 tasks, run started 20261217-141623): stopped on request while still downloading the dev set from Hugging Face (32,950 files, 67%, no trial had started). Measured table for this batch: 0 tasks run, 0 scores, 0 tokens; GPU time spent on the running kernel keepalive only. No partial task rows exist to report.
+- tc=[] diagnosis from the recorded logs (10 recent runs, new diagnostic line): no-tool-call events classified empty content 5, truncated tool-call JSON 4 (all `finish=stop` from the shim; truncated ones had `finish=length` upstream). SHIM_RES pairs show `tc=[]` only when the shim parser found no valid JSON.
+- Root causes addressed client-side (no kernel rebuild):
+  1. `shim_messages()`: OpenAI `tool` messages and assistant `tool_calls` are flattened to user/assistant text before the shim call (the chat template is plain text; measured empty/prose turns followed tool results).
+  2. `temperature=0.2` (LM_TEMPERATURE) for shim calls; llama-server default sampling is much hotter.
+  3. one silent retry at temperature 0 when the shim returns an empty turn.
+  4. shim tool-result clip 8000 -> 6000 chars (prompt growth per turn).
+  5. per-call usage logging (`ledgermesh: shim usage prompt=... completion=... msgs=... finish=...`).
+- Tests: test_salvage.py extended with shim_messages cases; 16 passed (salvage + remedy).

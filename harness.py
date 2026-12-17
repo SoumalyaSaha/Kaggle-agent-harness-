@@ -315,6 +315,53 @@ MCP_TOOLS = [
 ]
 
 
+def shim_messages(
+    messages: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+  """Flattens a Chat Completions conversation for the tool shim.
+
+  The shim endpoint is a plain text model behind a chat template: OpenAI
+  `tool` messages and assistant `tool_calls` are not part of that template
+  (measured on v17: empty or prose turns after tool results). Tool results
+  become user text and assistant tool calls become the same JSON text the
+  shim's parser expects back, so the conversation is system/user/assistant
+  text only.
+
+  Args:
+    messages: Conversation messages in Chat Completions format.
+
+  Returns:
+    A new list with `tool` and `tool_calls` messages flattened.
+  """
+  out: list[dict[str, Any]] = []
+  names: dict[str, str] = {}
+  for m in messages:
+    role = m.get("role")
+    if role == "assistant" and m.get("tool_calls"):
+      parts = [str(m.get("content") or "")]
+      for c in m["tool_calls"]:
+        fn = c.get("function") or {}
+        names[c.get("id") or ""] = fn.get("name") or ""
+        args = fn.get("arguments")
+        try:
+          args = json.loads(args) if isinstance(args, str) else args
+        except (ValueError, TypeError):
+          pass
+        parts.append(json.dumps(
+            {"tool_call": {"name": fn.get("name"),
+                           "arguments": args or {}}},
+            ensure_ascii=False))
+      out.append({"role": "assistant",
+                  "content": "\n".join(p for p in parts if p)})
+    elif role == "tool":
+      who = names.get(m.get("tool_call_id") or "") or m.get("name") or "tool"
+      out.append({"role": "user",
+                  "content": f"Tool result ({who}):\n{m.get('content') or ''}"})
+    else:
+      out.append({"role": role, "content": m.get("content") or ""})
+  return out
+
+
 def clip(text: str, limit: int = TOOL_RESULT_CHARS) -> str:
   """Truncates `text` in the middle if it exceeds `limit` characters.
 
@@ -1685,7 +1732,7 @@ class Agent:
     # Trailing JSON-only reminder (measured on v16: with the full system
     # prompt the model answers in prose and never emits a shim tool call;
     # a final user reminder flips it to a tool_call in ~1.5 s).
-    send_messages = list(messages)
+    send_messages = shim_messages(list(messages))
     if tool_choice == "auto" and self.tools:
       # State-aware next action (measured on v17: a fixed "read task.md"
       # reminder made the model loop re-reading the same file, writes=0).
@@ -1777,23 +1824,49 @@ class Agent:
     # echoes <|im_end|>/<|im_start|> and keeps generating fake turns instead
     # of emitting EOS, so generation otherwise runs to the cap (~50 s/call,
     # crossing the tunnel origin timeout on longer prompts -> 502).
-    completion = await client.chat.completions.create(
-        model=MODEL,
-        messages=marked(send_messages),
-        tools=self.tools,
-        tool_choice=tool_choice,
-        stop=["<|im_end|>", "<|im_start|>", "<|end_of_turn|>", "<end_of_turn>"],
-        **self.effort,
-        **{self.token_limit: min(self.max_output, cap) if cap > 0 else self.max_output},
-    )
-    choices = completion.choices or []
-    raw_msg = (getattr(choices[0], "message", None) or {}) if choices else {}
+    temp = float(os.environ.get("LM_TEMPERATURE", "0.2"))
+    for attempt in range(2):
+      completion = await client.chat.completions.create(
+          model=MODEL,
+          messages=marked(send_messages),
+          tools=self.tools,
+          tool_choice=tool_choice,
+          stop=["<|im_end|>", "<|im_start|>", "<|end_of_turn|>", "<end_of_turn>"],
+          # Low temperature for strict JSON tool calls on the shim path
+          # (llama-server default sampling is much hotter).
+          temperature=temp if attempt == 0 else 0.0,
+          **self.effort,
+          **{self.token_limit: min(self.max_output, cap) if cap > 0 else self.max_output},
+      )
+      choices = completion.choices or []
+      raw_msg = (getattr(choices[0], "message", None) or {}) if choices else {}
+      content = raw_msg.get("content") if isinstance(raw_msg, dict) else getattr(raw_msg, "content", None)
+      tool_calls = raw_msg.get("tool_calls") if isinstance(raw_msg, dict) else getattr(raw_msg, "tool_calls", None)
+      if content or tool_calls:
+        break
+      # Measured on v17: the model sometimes answers with an empty stop
+      # turn. Retry once at temperature 0 before giving the turn up.
+      await self.session.log(
+          "ledgermesh: empty shim reply; retrying once at temperature 0"
+      )
+      send_messages = send_messages + [{
+          "role": "user",
+          "content": "Your last reply was empty. Reply now with exactly one "
+                     "JSON tool_call object, nothing else.",
+      }]
+    usage = completion.usage
+    if usage is not None and hasattr(usage, "prompt_tokens"):
+      await self.session.log(
+          "ledgermesh: shim usage prompt="
+          f"{getattr(usage, 'prompt_tokens', 0)} completion="
+          f"{getattr(usage, 'completion_tokens', 0)}"
+          f" msgs={len(send_messages)} finish="
+          f"{(getattr(choices[0], 'finish_reason', None) if choices else None)}"
+      )
     # SDK returns ChatCompletionMessage objects (attributes, not dicts);
     # Reply.add_call expects attribute-style parts, so keep objects as-is.
-    content = raw_msg.get("content") if isinstance(raw_msg, dict) else getattr(raw_msg, "content", None)
     if content:
       reply.text = content
-    tool_calls = raw_msg.get("tool_calls") if isinstance(raw_msg, dict) else getattr(raw_msg, "tool_calls", None)
     for c in tool_calls or []:
       if isinstance(c, dict):
         c = types.SimpleNamespace(
@@ -2267,9 +2340,9 @@ class Agent:
       result = clip(await handler(**args))
       if os.environ.get("MODEL_BASE_URL"):
         # Shim prompts share a small context: clip tool results harder
-        # than the declared-model default (30k chars) to ~8k. Middle
+        # than the declared-model default (30k chars) to ~6k. Middle
         # truncation keeps head+tail of long documents.
-        result = clip(result, 8000)
+        result = clip(result, 6000)
       if name in ("write_file", "edit_file") and not result.startswith(
           "error:"
       ):
