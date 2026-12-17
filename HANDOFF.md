@@ -645,3 +645,11 @@ Generic fixes from this batch:
 - Deliverable gate in `_gate_blockers`: refuses finish when the instruction names an `/output/` deliverable path and it has not been written (`_deliverable_written`), or when no path is named and `_writes == 0`; combined with the ledger blocker. Trailing reminder names the exact deliverable path when known.
 - `read_file`: binary guard extended to PDF magic and strict UTF-8 decode failure (returns notice instead of dumping bytes).
 - Tests: test_harness_remedy.py updated for deliverable gate, 10 passed; py_compile OK.
+
+## Smoke #12-#14 on frame-extension-method (v17): deliverable path fixed, malformed tool JSON, .zip guidance
+
+- #12 (run ledgermesh-gemma-20261217-135653): 36 s, in 135105/out 211, writes 0. Project-dir resolution measured working (`cd <project> && ls`). Done-gate refused x3 with deliverable+ledger blockers; model finished anyway after the refusals were spent. Failure class: give-up after gate.
+- #13 (run ledgermesh-gemma-20261217-135945): 25 s, in 57053/out 341, writes 1 (`output/construction_sequence.csv`, 129 B, correct project dir). New diagnostic log `ledgermesh: shim no-tool-call finish=... text=...` showed the model emitting `{"tool_call":{"name":"write_file",...` truncated mid-JSON -> shim cannot parse -> treated as prose. Fix: consecutive-user-turn merge (measured: two user turns in a row -> empty stop turn) and malformed-JSON repair turn (max 4).
+- #14 (run ledgermode-gemma-20261217-140209): 68 s, in 229950/out 1703, writes 1 (350 B text saved as `output/submission.zip`), verify_ledger called (42 mentions), deliverable captured and "ok" under artifacts. Repair turn worked (2353-char truncated write_file JSON -> retried). Remaining failure: model wrote prose into a .zip path; task instruction requires `cd output && zip -r submission.zip <files>`.
+
+Generic additions: deliverable-dir parse (`Save ... under output/`; rubric tasks), .zip-specific guidance in gate + trailing reminder (build a real zip with bash), malformed tool_call JSON repair turn, consecutive-user merge, no-tool-call diagnostic log. Tests: py_compile OK, test_harness_remedy 10 passed.

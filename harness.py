@@ -902,6 +902,7 @@ class Agent:
     # 12-byte stub write_file to a wrong path, no task file ever read).
     self._read_done = False
     self._read_attempts = 0
+    self._json_repairs = 0  # malformed tool_call JSON retries (shim path)
     self._explore = 0  # successful read_file + bash calls (loop guard)
     self._read_paths: dict[str, int] = {}  # path -> writes count at read
     # Expected deliverable path parsed generically from the instruction
@@ -913,6 +914,13 @@ class Agent:
     hits = [h for h in hits if "/output/" in h]
     self._deliverable_path = hits[0] if hits else None
     self._deliverable_written = False
+    # Directory-style deliverable: instructions that say to save files
+    # "under `output/`" (rubric tasks) with no single named file.
+    self._deliverable_dir = None
+    if not self._deliverable_path and re.search(
+        r"(?:under|in|into)\s+`output/?`", instr
+    ):
+      self._deliverable_dir = "output"
     # Project directory named in the instruction ("You are working in
     # `<dir>`"). Measured on dev tasks: workdir can be a parent
     # (/filesystem or /app/files) while the task files and the output/
@@ -1027,6 +1035,30 @@ class Agent:
         # message with null content and no tool calls.
         self.messages.append(reply.message())
       text = visible(head + reply.text)
+      if not reply.calls and (reply.text or "").lstrip().startswith(
+          '{"tool_call"'
+      ) and self._json_repairs < 4:
+        # Measured on v17: the model starts a write_file tool_call JSON
+        # and stops mid-object (e.g. right after "content":"). The shim
+        # cannot parse it, so it comes back as stop text. Do not treat
+        # that as a final answer: ask for a valid short call again.
+        self._json_repairs += 1
+        await self.session.log(
+            "ledgermesh: malformed tool_call JSON"
+            f" ({len(reply.text or '')} chars); asking for retry"
+        )
+        self.messages.append({
+            "role": "user",
+            "content": (
+                "Your last reply started a tool_call JSON but was not valid"
+                " JSON (it ended early or had unescaped characters). Reply"
+                " with ONE complete valid JSON object. Keep arguments SHORT:"
+                " for write_file use content under ~600 characters, escape"
+                " newlines as \\n, and use append=true for further parts;"
+                " or use a short bash command."
+            ),
+        })
+        continue
       if text:
         self.session.final_message = text
       if not reply.calls:
@@ -1628,12 +1660,26 @@ class Agent:
             "a first skeleton deliverable at its final path."
         )
       elif self._deliverable_path and not self._deliverable_written:
+        ziphint = (
+            " It is a .zip: write the loose deliverable files first, "
+            "then build a real zip with bash (e.g. cd output && zip -r "
+            "submission.zip <files>, or python3 -m zipfile -c); plain "
+            "text in a .zip-named file is invalid."
+            if self._deliverable_path.endswith(".zip") else ""
+        )
         nxt = (
             f"The required deliverable is {self._deliverable_path}. "
             "Next action MUST create that exact file: write_file to that "
             "path (append=true for later parts) or bash (e.g. python3 "
             "zipfile) to build it from your files. Relative paths resolve "
-            f"in {self._project_dir or self.session.workdir}."
+            f"in {self._project_dir or self.session.workdir}." + ziphint
+        )
+      elif self._deliverable_dir and self._writes == 0:
+        nxt = (
+            f"Write your answer file(s) under {self._deliverable_dir}/ "
+            f"(relative to {self._project_dir or self.session.workdir}) "
+            "with write_file, e.g. a complete markdown memo, then call "
+            "verify_ledger."
         )
       elif not self._ledger_called:
         nxt = (
@@ -1648,16 +1694,22 @@ class Agent:
             "edit_file, or verify_ledger). Do not repeat a tool call "
             "with the same arguments you already made."
         )
-      send_messages.append({
-          "role": "user",
-          "content": (
-              "IMPORTANT: Your reply MUST be exactly one JSON object and "
-              "nothing else: "
-              '{"tool_call":{"name":"<tool_name>","arguments":{...}}}. '
-              "No prose, no markdown, no code fences. " + nxt
-              + " Do not explain your plan."
-          ),
-      })
+      reminder = (
+          "IMPORTANT: Your reply MUST be exactly one JSON object and "
+          "nothing else: "
+          '{"tool_call":{"name":"<tool_name>","arguments":{...}}}. '
+          "No prose, no markdown, no code fences. " + nxt
+          + " Do not explain your plan."
+      )
+      if send_messages and send_messages[-1].get("role") == "user":
+        # Never emit two consecutive user turns (measured: after a gate
+        # refusal/nudge the model answers an appended second user message
+        # with an empty stop turn). Merge into the existing user turn.
+        last = dict(send_messages[-1])
+        last["content"] = (last.get("content") or "") + "\n\n" + reminder
+        send_messages[-1] = last
+      else:
+        send_messages.append({"role": "user", "content": reminder})
     # Stop at chat-template tokens: measured probes show this model family
     # echoes <|im_end|>/<|im_start|> and keeps generating fake turns instead
     # of emitting EOS, so generation otherwise runs to the cap (~50 s/call,
@@ -1708,6 +1760,13 @@ class Agent:
     for n, call in reply.calls.items():
       call["id"] = call["id"] or f"call_{n}_{len(self.messages)}"
       call["name"] = call["name"].split("<|")[0].strip()
+    if not reply.calls:
+      # Diagnose weak-model give-up turns: record what came back when the
+      # shim returned no tool call (empty vs prose vs truncated JSON).
+      await self.session.log(
+          f"ledgermesh: shim no-tool-call finish={reply.finish}"
+          f" text={ (reply.text or '')[:200]!r}"
+      )
 
   async def stream(
       self,
@@ -1983,11 +2042,23 @@ class Agent:
           "LedgerMesh: the deliverable "
           f"{self._deliverable_path} has not been written yet. Write it "
           "with write_file (or bash) before finishing."
+          + (
+              " It is a .zip: write the loose files first, then build a "
+              "real zip archive with bash (e.g. cd output && zip -r "
+              "submission.zip <files>, or python3 -m zipfile -c). Plain "
+              "text saved with a .zip name is not a zip."
+              if self._deliverable_path.endswith(".zip") else ""
+          )
       )
     elif not self._deliverable_path and self._writes == 0:
       parts.append(
           "LedgerMesh: nothing has been written yet. Write the "
           "deliverable file named in the task before finishing."
+          + (
+              f" Save your answer files under {self._deliverable_dir}/ "
+              "in the workspace (e.g. write_file output/<name>.md)."
+              if self._deliverable_dir else ""
+          )
       )
     if not self._ledger_called:
       # Measured on a real dev task: the model can finish without ever
