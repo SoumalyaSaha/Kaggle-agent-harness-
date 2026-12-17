@@ -258,7 +258,10 @@ class H(BaseHTTPRequestHandler):
                         out['choices'][0]['finish_reason']='tool_calls'
                 except Exception:
                     pass
-            print('SHIM_RES status=%s finish=%s tc=%s' % (st, (out.get('choices') or [{}])[0].get('finish_reason'), [ (c.get('function') or {}).get('name') for c in ((out.get('choices') or [{}])[0].get('message') or {}).get('tool_calls') or [])]), flush=True)
+            _ch = (out.get('choices') or [{}])[0]
+            _msg = _ch.get('message') or {}
+            _names = [(c.get('function') or {}).get('name') for c in (_msg.get('tool_calls') or [])]
+            print('SHIM_RES status=%s finish=%s tc=%s' % (st, _ch.get('finish_reason'), _names), flush=True)
             self._send(st, out); return
         try:
             st, out = _upstream_json(UPSTREAM_BASE + self.path, payload, timeout=300)

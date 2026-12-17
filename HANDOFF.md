@@ -553,3 +553,18 @@ Turn 2 then failed on every retry with the same exact 502 lines (`again in 5s/15
 Next: v15 kernel (regenerated notebook with SHIM_REQ/SHIM_RES logging), re-prove GPU mem + localhost tok/s + external tool-call, rerun governed smoke at cap 512.
 
 v15 kernel pushed (kernel version 15 successfully pushed, 2026-12-17): regenerated ledgermesh-gemma-2xt4.ipynb (diff vs v14: +SHIM_REQ/SHIM_RES logging lines only). Previous tunnel URL is dead with the v14 session; v15 tunnel URL will rotate. Rebuild expected ~35-40 min (cmake) before gates; re-prove GPU mem + localhost inference + external tool-call from kernel logs + tunnel probes before any smoke claim.
+
+## v15 kernel FAILED — exact cause: SyntaxError in SHIM_RES line (cell In [3]), after successful build
+
+Measured from v15 log stream (deduped, C:/Users/soumalyasaha/tmp_probe2/v15_stream.txt):
+- Stage reached: `cmake build: rc=0 in 2157s`, `30872 byte binary` (t=2183 s). Build itself OK.
+- Failure at t=2189 s in cell In [3] (shim cell), before server start / GPU residency / gates / tunnel:
+  `SyntaxError: closing parenthesis ')' does not match opening parenthesis '['`
+  on the line: `print('SHIM_RES status=%s finish=%s tc=%s' % (st, (out.get('choices') or [{}])[0].get('finish_reason'), [ (c.get('function') or {}).get('name') for c in ((out.get('choices') or [{}])[0].get('message') or {}).get('tool_calls') or [])]), flush=True)`
+  wrapped by papermill as `PapermillExecutionError: Exception encountered at "In [3]"`.
+- Why it slipped through: the shim code lives inside a string in build_notebook.py, so `py_compile build_notebook.py` (SYNTAX_OK earlier) never compiled the generated cell code.
+- Kernel status after: `KernelWorkerStatus.ERROR`; v14 session superseded/cancelled; 0 active tunnels.
+
+Fix (verified in code before any push): SHIM_RES one-liner rewritten as plain sequential statements (`_ch/_msg/_names` then print). Regenerated ledgermesh-gemma-2xt4.ipynb and compiled EVERY code cell locally: cell 1 OK, cell 2 OK, cell 3 OK (9783 chars), cell 4 OK, cell 5 OK, `CELLS_BAD=0`. v16 pushed only after this compile check passed.
+
+GPU quota remaining: not measurable via kaggle CLI (no quota endpoint exposed there); check the Kaggle web UI account quota. Measured consumption this episode: v14 run (~266+ min alive at last capture) + v15 run (~44 min to failure incl. 2157 s build). Do not claim a remaining-hours number without the UI/API figure.
