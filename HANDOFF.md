@@ -482,8 +482,8 @@ Measured (v14 log capture, C:/Users/soumalyasaha/tmp_probe2/v14_stream.txt):
 - `GPU_RESIDENCY_OK total_used_MiB=17100` (8747 + 8389 MiB)
 - `LOCAL_INFERENCE_OK ... tok_per_sec=29.71`
 - `TOOL_CALL_GATE status=200 time=1.30s tool_calls=[{"id": "call_1", "type": "function", "function": {"name": "calculator", "arguments": "{\"expr": \"2+2\"}"}}]` then `TOOL_CALL_OK name=calculator`
-- `TUNNEL_URL=https://solutions-partners-welfare-andrea.trycloudflare.com`
-- `READY base_url=https://solutions-partners-welfare-andrea.trycloudflare.com/v1`
+- `TUNNEL_URL=https://<tunnel>.trycloudflare.com`
+- `READY base_url=https://<tunnel>.trycloudflare.com/v1`
 
 External verification from this machine (C:/Users/soumalyasaha/tmp_probe2/tunnel_verify_v14.txt and live probes):
 - `GET <base>/v1/models` -> 200, model list contains the Gemma 4 26B Q4 GGUF.
@@ -528,3 +528,18 @@ Trajectory (agent/trajectory.json, 3 steps):
 Failure class: plumbing works for the first non-streaming tool call (stream=True was the v14 first-call killer; fixed client-side, commits ea87646 + 990fc4c, both pushed), but the loop breaks on turn 2: (a) model emits a stub write_file instead of reading task.md, (b) turn-2 generation (large write_file arguments) exceeds the Cloudflare tunnel origin timeout -> 502 origin_bad_gateway on every retry, (c) model hallucinates subsequent tool results as plain text. Dev score remains 0.000. Volume batch NOT started: smoke did not produce a usable deliverable, so per protocol the batch gate is not met.
 
 Next fixes for the new kernel session (v15, shim logging already in build_notebook.py): cap Gemma max_output_tokens for dev (short tool arguments per turn, append in parts), enforce read-first behavior via prompt/governor (no write before read), and capture SHIM_REQ/SHIM_RES for the turn-2 request. Declared-model (Neon/Opus native, no shim) compatibility gate remains queued and unrun.
+
+## Post-smoke steps 1-2: tunnel scrubbed, turn-2 fixes in harness
+
+Step 1 (scrub): the only concrete tunnel hostname in tracked files was HANDOFF.md TUNNEL_URL/READY lines; both replaced with `https://<tunnel>.trycloudflare.com`. `git grep trycloudflare` now shows only the placeholder pattern in README/build_notebook/dev_gemma_eval comments. The physical tunnel URL rotates with each new kernel run (v15 next); old URLs are dead once the kernel session ends. (Git history still contains the old hostname in earlier commits — scrubbing history would require a force-push rewrite, not done; the host is ephemeral per-run and the v14 session is ending.)
+
+Step 2 (turn-2 fixes, all in harness.py unless noted; measured failure they address: stub write first action, turn-2 502, verify_ledger never called):
+- Output cap: non-streaming path now requests `min(max_output, LM_MAX_OUTPUT_TOKENS)` (dev default 1024 via scripts/dev_gemma_eval.sh caps) instead of the 32000 ceiling — short tool arguments per turn.
+- Short-call prompt: when MODEL_BASE_URL is set, system prompt appends keep-replies-short / append-in-parts / read-before-write guidance.
+- Read-before-write: `LM_REQUIRE_READ=1` (dev entry) blocks write_file/edit_file until a read_file succeeds or a bash cat/head/tail/less/more/ls/find/grep/rg exits 0. Blocked calls return an actionable error and do not count as writes.
+- Deliverable path: Agent parses the first absolute `/output/` document path from the instruction generically (no task-specific strings); write_file to a different path with the same extension is blocked with the expected path named. Working files with other extensions are unaffected.
+- verify_ledger-before-done: pre-existing done-gate already refuses finish when verify_ledger was never called (once per distinct blocker set); unchanged.
+- dev_gemma_eval.sh env file now preserves an exported HF_TOKEN (never printed/committed) instead of wiping it.
+- Verification: py_compile OK, bash -n OK, `PYTHONPATH=. uv run --with pytest --with openai --with websockets pytest tests/test_harness_remedy.py -q` -> 10 passed.
+
+Tunnel (v14) still answered /v1/models 200 at fix time; governed smoke rerun on v14 launched immediately to validate before kernel expiry, then v15 push follows.

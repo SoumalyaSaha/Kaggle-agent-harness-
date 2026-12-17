@@ -34,7 +34,8 @@ t = t.replace("model_api: google-cloud/claude-opus-5-5",
 # tight governor for dev volume
 caps = {"LM_MAX_INPUT_TOKENS": "250000", "LM_EARLY_WRITE_TURNS": "6",
         "LM_STOP_NO_WRITE_TURNS": "12", "LM_VERIFY_BY_TURNS": "8",
-        "LM_APPEND_ONLY_PREFIX": "1"}
+        "LM_APPEND_ONLY_PREFIX": "1", "LM_MAX_OUTPUT_TOKENS": "1024",
+        "LM_REQUIRE_READ": "1"}
 for k, v in caps.items():
     t, n = re.subn(rf'(?m)^(\s*{k}:\s*)"[^"]*"', rf'\g<1>"{v}"', t)
     if not n:
@@ -43,8 +44,14 @@ for k, v in caps.items():
 p.write_text(t, encoding="utf-8")
 PY
 python3 - "$ENV_FILE" <<'PY'
-import pathlib, sys
-pathlib.Path(sys.argv[1]).write_text("MODEL_API_KEY=local-dev\n", encoding="utf-8")
+import os, pathlib, sys
+lines = ["MODEL_API_KEY=local-dev"]
+# Preserve HF_TOKEN for gated dev-task downloads when the caller exported
+# it (never printed, never committed; env file is local-only, mode 600).
+tok = os.environ.get("HF_TOKEN", "")
+if tok:
+    lines.append(f"HF_TOKEN={tok}")
+pathlib.Path(sys.argv[1]).write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
 chmod 600 "$ENV_FILE"
 cd "$PLE_DIR"

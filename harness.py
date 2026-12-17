@@ -889,6 +889,17 @@ class Agent:
     self._tok_cache = 0
     self._nudge_write_done = False
     self._nudge_verify_done = False
+    # Read-before-write governor (measured failure: first action was a
+    # 12-byte stub write_file to a wrong path, no task file ever read).
+    self._read_done = False
+    # Expected deliverable path parsed generically from the instruction
+    # (first absolute /output/ path with a document extension), or None.
+    instr = getattr(session, "instruction", "") or ""
+    hits = re.findall(
+        r"(/[A-Za-z0-9_.\-/]+?\.(?:zip|xlsx|docx|pdf|md|csv|dxf))", instr
+    )
+    hits = [h for h in hits if "/output/" in h]
+    self._deliverable_path = hits[0] if hits else None
     self._gate_warned: set[str] = set()
     self._gate_on = os.environ.get("LEDGERMESH_DONE_GATE", "hard") != "off"
 
@@ -907,15 +918,21 @@ class Agent:
         if left is None
         else min(FINISH_MARGIN_SEC, max(left, 0) / 4)
     )
+    system_text = SYSTEM.format(
+        workdir=self.session.workdir,
+        mcp=mcp,
+        minutes=int(left / 60) if left else "unlimited",
+    )
+    if os.environ.get("MODEL_BASE_URL"):
+      # Shim endpoints time out on long generations: keep every tool call
+      # short and build large deliverables in appended parts.
+      system_text += (
+          "\nKeep each reply and each tool call SHORT (under ~1000 tokens): "
+          "write large files in several write_file calls with append=true, "
+          "never one huge call. Read the task files before writing anything."
+      )
     self.messages = [
-        {
-            "role": "system",
-            "content": SYSTEM.format(
-                workdir=self.session.workdir,
-                mcp=mcp,
-                minutes=int(left / 60) if left else "unlimited",
-            ),
-        },
+        {"role": "system", "content": system_text},
         {"role": "user", "content": self.session.instruction},
     ]
     # head: the text of an answer cut off at the output limit
@@ -1534,13 +1551,17 @@ class Agent:
       messages: Conversation messages in Chat Completions format.
       tool_choice: OpenAI `tool_choice` value.
     """
+    # Cap per-call output for shim endpoints: long generations exceed the
+    # Cloudflare tunnel origin timeout (502 on turn 2 of the measured
+    # smoke). Short tool arguments per turn; append large files in parts.
+    cap = int(os.environ.get("LM_MAX_OUTPUT_TOKENS", "1024"))
     completion = await client.chat.completions.create(
         model=MODEL,
         messages=marked(messages),
         tools=self.tools,
         tool_choice=tool_choice,
         **self.effort,
-        **{self.token_limit: self.max_output},
+        **{self.token_limit: min(self.max_output, cap) if cap > 0 else self.max_output},
     )
     choices = completion.choices or []
     raw_msg = (getattr(choices[0], "message", None) or {}) if choices else {}
@@ -1909,6 +1930,26 @@ class Agent:
       The tool output or error string.
     """
     await self.session.log(f"{name} {json.dumps(args)[:400]}")
+    # Read-before-write + correct-deliverable-path enforcement. Both are
+    # generic: the read gate only requires that some task file was actually
+    # read (read_file, or bash cat/head/ls/find/grep succeeding), and the
+    # path gate only applies when the instruction names an /output/ path.
+    if name in ("write_file", "edit_file"):
+      if os.environ.get("LM_REQUIRE_READ", "0") == "1" and not self._read_done:
+        return (
+            "error: read the task files first (read_file on the task "
+            "brief/documents, or bash ls/cat) before writing any file"
+        )
+      if name == "write_file" and self._deliverable_path:
+        target = self.path(str(args.get("path", "") or ""))
+        want_ext = self._deliverable_path.rsplit(".", 1)[-1]
+        got_ext = target.rsplit(".", 1)[-1] if "." in target else ""
+        if target != self._deliverable_path and got_ext == want_ext:
+          return (
+              "error: the deliverable must be written to "
+              f"{self._deliverable_path} (the path named in the task); "
+              "write it there in parts (append=true for later parts)"
+          )
     try:
       if name == "verify_ledger":
         return self.verify_ledger(args)
@@ -1935,6 +1976,17 @@ class Agent:
           "error:"
       ):
         self._writes += 1  # cost-governor early-deliverable checkpoint
+      if name == "read_file" and not result.startswith("error:"):
+        self._read_done = True
+      if (
+          name == "bash"
+          and result.startswith("exit code 0")
+          and re.search(
+              r"\b(cat|head|tail|less|more|ls|find|grep|rg)\b",
+              str(args.get("command", "")),
+          )
+      ):
+        self._read_done = True
       return result
     except taskbridge.TaskError as exc:
       return f"error: {exc}"
