@@ -1568,16 +1568,41 @@ class Agent:
     # a final user reminder flips it to a tool_call in ~1.5 s).
     send_messages = list(messages)
     if tool_choice == "auto" and self.tools:
+      # State-aware next action (measured on v17: a fixed "read task.md"
+      # reminder made the model loop re-reading the same file, writes=0).
+      if not self._read_done:
+        nxt = (
+            "Your first action must be a tool call: read_file on the "
+            "task brief file in the workdir, or bash ls of the workdir."
+        )
+      elif self._writes == 0:
+        nxt = (
+            "You have read task files. Do NOT read the same file again. "
+            "Next action must move forward: bash ls/find the document "
+            "tree, read the governing document it names, or write_file "
+            "a first skeleton deliverable at its final path."
+        )
+      elif not self._ledger_called:
+        nxt = (
+            "A deliverable draft exists. Next action: call "
+            "verify_ledger with your ledger, or keep improving the "
+            "deliverable with bash/write_file tool calls."
+        )
+      else:
+        nxt = (
+            "Next action must be a new tool call that makes progress "
+            "(bash, read_file on a not-yet-read document, write_file, "
+            "edit_file, or verify_ledger). Do not repeat a tool call "
+            "with the same arguments you already made."
+        )
       send_messages.append({
           "role": "user",
           "content": (
               "IMPORTANT: Your reply MUST be exactly one JSON object and "
               "nothing else: "
               '{"tool_call":{"name":"<tool_name>","arguments":{...}}}. '
-              "No prose, no markdown, no code fences. Your first action "
-              "must be a tool call: read_file on the task brief file in "
-              "the workdir, or bash ls of the workdir. Do not explain "
-              "your plan."
+              "No prose, no markdown, no code fences. " + nxt
+              + " Do not explain your plan."
           ),
       })
     # Stop at chat-template tokens: measured probes show this model family

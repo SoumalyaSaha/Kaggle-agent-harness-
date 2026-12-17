@@ -593,3 +593,11 @@ Turn 2 failure isolated externally through the tunnel (same v16 server):
 Fix for v17: kernel `-c 8192` -> `-c 32768`; harness presets `context_window` from `LM_CONTEXT_WINDOW` env when MODEL_BASE_URL is set (declared-model path unchanged), so output_limit/compaction respect the real window. Dev caps add LM_CONTEXT_WINDOW=32768.
 
 v17 kernel pushed (kernel version 17 successfully pushed): only change vs v16 is server `-c 8192` -> `-c 32768` (turn-2 oversize-prompt fix). All notebook cells compile-checked (CELLS_BAD=0) before push. Awaiting build (~2430 s measured on v16) + gates; re-prove GPU mem at 32k context (KV allocation risk) + localhost tok/s + external tool-call + a 43 KB-payload probe (previously 502) before smoke.
+
+## v17 gates + smoke #5 (run ledgermesh-gemma-20261217-131326): loop reads, model repeats read_file, writes 0
+
+v17 kernel gates (kernel log): `GPU_RESIDENCY_OK total_used_MiB=17772` at 32k context (vs 17100 at 8k — KV fits), `LOCAL_INFERENCE_OK ... tok_per_sec=29.76`, `TOOL_CALL_GATE` PASS (calculator/2+2), tunnel READY (URL rotated, not recorded here). External re-proof after READY: /v1/models 200; previously-502ing payloads now pass — B_double_user 42,899 B -> 200 in 4.6 s, D_tool_full 43,117 B -> 200 in 3.9 s (both were 502 in <1 s on v16).
+
+Smoke #5 measured: score 0.0, status ok, **seconds 33**, tokens input 161480 / output 208, reward 0.0, deliverable 0 bytes (capture files {}). Trajectory: 4 tool calls, all read_file (task.md correct path x2 interleaved with wrong relative `task.md` x2); writes 0, verify_ledger 0. Agent log shows done-gate refused first finish (verify_ledger never called), model then repeated read_file and finished. Failure class: model behavior loop — fixed "read task.md" reminder anchors it; no progress to explore/write.
+
+Fix: trailing reminder in `_read_nonstream` is now state-aware (not _read_done -> read/ls; read but writes==0 -> do not re-read, explore or write skeleton; writes>0 but no ledger -> verify_ledger/improve; else progress-or-verify, no repeated identical calls). Generic governor state only, no task-specific branching. py_compile OK. Rerun governed smoke on v17.
