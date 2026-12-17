@@ -901,6 +901,8 @@ class Agent:
     # 12-byte stub write_file to a wrong path, no task file ever read).
     self._read_done = False
     self._read_attempts = 0
+    self._explore = 0  # successful read_file + bash calls (loop guard)
+    self._read_paths: dict[str, int] = {}  # path -> writes count at read
     # Expected deliverable path parsed generically from the instruction
     # (first absolute /output/ path with a document extension), or None.
     instr = getattr(session, "instruction", "") or ""
@@ -1590,6 +1592,15 @@ class Agent:
             "Your first action must be a tool call: read_file on the "
             "task brief file in the workdir, or bash ls of the workdir."
         )
+      elif self._writes == 0 and self._explore >= 3:
+        dest = self._deliverable_path or "the deliverable path named in the task"
+        nxt = (
+            "STOP exploring: you have already made several read/bash "
+            "calls and written nothing. Next action MUST be write_file "
+            f"creating a first skeleton deliverable at {dest} (best "
+            "current content, even if rough; append=true for later "
+            "parts). Do not read or list anything first."
+        )
       elif self._writes == 0:
         nxt = (
             "You have read task files. Do NOT read the same file again. "
@@ -2000,6 +2011,21 @@ class Agent:
       The tool output or error string.
     """
     await self.session.log(f"{name} {json.dumps(args)[:400]}")
+    # Shim-path read dedup: re-reading the identical file with no writes
+    # since wastes a full-context turn (measured loop on v17). Return a
+    # short note instead of the content again. Shim endpoints only.
+    if (
+        name == "read_file"
+        and os.environ.get("MODEL_BASE_URL")
+    ):
+      _p = self.path(str(args.get("path", "") or ""))
+      if self._read_paths.get(_p) == self._writes and _p in self._read_paths:
+        return (
+            f"note: {_p} was already read earlier in this run and has "
+            "not changed since (no writes since). Its content is in the "
+            "conversation above. Read a DIFFERENT file or move on to "
+            "bash/write_file next."
+        )
     # Read-before-write + correct-deliverable-path enforcement. Both are
     # generic: the read gate only requires that some task file was actually
     # read (read_file, or bash cat/head/ls/find/grep succeeding), and the
@@ -2042,6 +2068,11 @@ class Agent:
       if not handler:
         return f"error: there is no tool named {name}"
       result = clip(await handler(**args))
+      if os.environ.get("MODEL_BASE_URL"):
+        # Shim prompts share a small context: clip tool results harder
+        # than the declared-model default (30k chars) to ~8k. Middle
+        # truncation keeps head+tail of long documents.
+        result = clip(result, 8000)
       if name in ("write_file", "edit_file") and not result.startswith(
           "error:"
       ):
@@ -2056,6 +2087,10 @@ class Agent:
           )
         else:
           self._read_done = True
+          self._explore += 1
+          self._read_paths[self.path(str(args.get("path", "") or ""))] = self._writes
+      if name == "bash" and result.startswith("exit code 0"):
+        self._explore += 1
       if (
           name == "bash"
           and result.startswith("exit code 0")
