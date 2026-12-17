@@ -1542,17 +1542,40 @@ class Agent:
         **self.effort,
         **{self.token_limit: self.max_output},
     )
-    msg = ((completion.choices or [{}])[0] or {}).get("message") or {}
-    if msg.get("content"):
-      reply.text = msg["content"]
-    for c in msg.get("tool_calls") or []:
+    choices = completion.choices or []
+    raw_msg = (getattr(choices[0], "message", None) or {}) if choices else {}
+    # SDK returns ChatCompletionMessage objects (attributes, not dicts);
+    # Reply.add_call expects attribute-style parts, so keep objects as-is.
+    content = raw_msg.get("content") if isinstance(raw_msg, dict) else getattr(raw_msg, "content", None)
+    if content:
+      reply.text = content
+    tool_calls = raw_msg.get("tool_calls") if isinstance(raw_msg, dict) else getattr(raw_msg, "tool_calls", None)
+    for c in tool_calls or []:
+      if isinstance(c, dict):
+        c = types.SimpleNamespace(
+            index=None,
+            id=c.get("id") or "",
+            type=c.get("type"),
+            function=types.SimpleNamespace(
+                name=(c.get("function") or {}).get("name") or "",
+                arguments=(c.get("function") or {}).get("arguments") or "",
+            ),
+        )
       reply.add_call(c)
-    choice = (completion.choices or [{}])[0] if completion.choices else {}
+    finish = (getattr(choices[0], "finish_reason", None) if choices else None)
     reply.finish = (
         "tool_calls" if reply.calls
-        else (getattr(choice, "finish_reason", None) or "stop")
+        else (finish or "stop")
     )
-    reply.usage = chat_usage(completion.usage)
+    usage = completion.usage
+    if usage is not None and hasattr(usage, "prompt_tokens"):
+      reply.usage = types.SimpleNamespace(
+          prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
+          completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
+          prompt_tokens_details=types.SimpleNamespace(cached_tokens=0),
+      )
+    else:
+      reply.usage = chat_usage(usage)
     for n, call in reply.calls.items():
       call["id"] = call["id"] or f"call_{n}_{len(self.messages)}"
       call["name"] = call["name"].split("<|")[0].strip()
