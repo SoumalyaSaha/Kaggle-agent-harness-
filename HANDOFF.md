@@ -670,3 +670,8 @@ Constructed multi-file ledger (6 mentions / 3 entities, units mm,m,cm,kN,lbf,m3/
 - Cross-file identity: 2 entity groups span multiple files (tray_width over 3 files in mm/m/cm; anchor_load over 2 files in kN/lbf), both agree after SI conversion; base ledger `ok=True`, gate allows finish.
 
 Bug found and fixed by this measurement: `Register.record()` overwrote a WAIVED row with FAIL and cleared the waiver reason (waivers are applied before evaluation), so a waived hard constraint still blocked the done-gate. Now a failing re-check keeps WAIVED (evidence updated) and a passing re-check clears it. tests/test_register.py::test_waiver_survives_failing_reevaluation added; 22 tests passed (register, verifiers, salvage).
+
+## Ablation measured (scripts/measure_gate_ablation.py): done-gate and salvage
+
+- Done-gate on vs off over 4 fixed states: gate ON blocks 3/4 (no write + no ledger; deliverable but no ledger; ledger but no write) and allows only the fully-clean state; gate OFF blocks 0/4. The ablation shows the gate is what enforces write+verify, and it does not block a genuinely complete state.
+- Truncated tool-call salvage on vs off over 5 samples: 0/4 truncated samples parse without salvage; salvage recovers 4/4 (write_file mid-content, verify_ledger mid-array, bash mid-command, complete call) and correctly leaves a prose sample unrecovered.
