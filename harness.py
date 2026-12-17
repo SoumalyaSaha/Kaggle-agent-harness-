@@ -1554,12 +1554,17 @@ class Agent:
     # Cap per-call output for shim endpoints: long generations exceed the
     # Cloudflare tunnel origin timeout (502 on turn 2 of the measured
     # smoke). Short tool arguments per turn; append large files in parts.
-    cap = int(os.environ.get("LM_MAX_OUTPUT_TOKENS", "1024"))
+    cap = int(os.environ.get("LM_MAX_OUTPUT_TOKENS", "512"))
+    # Stop at chat-template tokens: measured probes show this model family
+    # echoes <|im_end|>/<|im_start|> and keeps generating fake turns instead
+    # of emitting EOS, so generation otherwise runs to the cap (~50 s/call,
+    # crossing the tunnel origin timeout on longer prompts -> 502).
     completion = await client.chat.completions.create(
         model=MODEL,
         messages=marked(messages),
         tools=self.tools,
         tool_choice=tool_choice,
+        stop=["<|im_end|>", "<|im_start|>", "<|end_of_turn|>", "<end_of_turn>"],
         **self.effort,
         **{self.token_limit: min(self.max_output, cap) if cap > 0 else self.max_output},
     )
