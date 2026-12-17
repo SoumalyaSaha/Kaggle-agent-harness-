@@ -689,3 +689,9 @@ All scores 0.000 (Gemma 4 26B A4B Q4 is far below the engineering bar on these t
 | fire-test-validation-memo | 0.000 | 63 | 68,346/1,852 | exec 2, read 2, write 3 | 3 | Phase_1_Validation_Memo.docx 2,384 B | grader failed HTTP 524 (judge through tunnel timed out, 3 gradings) |
 
 Notes: foundation-strategy hit 34 turns / 272k input tokens; the output-token cap and salvage kept it running instead of looping on unparsable JSON. fire-test's 524 is the judge (Gemma via the tunnel) timing out during grading, not the harness; regrade is possible with `eval/run.py --regrade` once the judge path is stable. Artifacts: 2 of 29 dev tasks usable (foundation-strategy, data-center-site-model).
+
+## Writeup + figures started
+
+- `WRITEUP.md` skeleton with measured sections filled (runtime gates, verifier quality, ablation, small-batch runs) and placeholders for the volume batch, cost and failure breakdown.
+- `scripts/make_figures.py` renders figures from measured data: fig1 runtime gates (GPU memory per GPU 8747/8389 MiB, total 17772 MiB, 29.76 tok/s), fig2 verifier mutation detection (6/7 detected, 1 missed), fig3 cost per task from run results.json files. `figures/fig1_runtime.png` and `figures/fig2_verifier.png` generated.
+- Repo scrub re-checked: no concrete tunnel URL (only regex/doc mentions), no API keys or tokens tracked.
