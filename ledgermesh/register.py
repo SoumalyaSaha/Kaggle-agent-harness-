@@ -96,10 +96,18 @@ class Register:
         return list(self._rows.values())
 
     def record(self, cid: str, passed: bool, evidence: str = "") -> None:
-        """Records a verification outcome for a constraint."""
+        """Records a verification outcome for a constraint.
+
+        A waived row keeps its WAIVED status while it still fails (the
+        waiver is the recorded decision); a passing re-check clears it.
+        Measured defect: evaluating a waived constraint used to overwrite
+        WAIVED with FAIL, so the gate blocked despite the waiver.
+        """
         row = self._rows[cid]
-        row.status = PASS if passed else FAIL
         row.evidence = evidence
+        if not passed and row.status == WAIVED:
+            return
+        row.status = PASS if passed else FAIL
         row.waiver_reason = ""
 
     def waive(self, cid: str, reason: str) -> None:

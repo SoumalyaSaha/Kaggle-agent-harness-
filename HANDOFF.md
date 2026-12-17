@@ -659,3 +659,14 @@ Generic additions: deliverable-dir parse (`Save ... under output/`; rubric tasks
 - #15 (run ledgermesh-gemma-20261217-140632): 149 s, in 206022/out 5899, writes 1 (38 B placeholder text in `submission.zip`), turns 28. Loop measured: verify_ledger JSON cut at the 512-token output cap (`finish=length`, 1912 chars, repeated x8); the shim cannot parse it, so it arrived as prose and the gate kept refusing.
 - Fix: `salvage_tool_call()` in harness.py closes an open string/bracket stack (with comma fallback) on truncated `{"tool_call"...}` content, so a capped tool call still executes. tests/test_salvage.py added (4 cases); test_harness_remedy 10; 14 passed.
 - #16 (run ledgermesh-gemma-20261217-141239): 35 s, in 133579/out 254, writes 0. Model read task.md + instruction_to_engineer.md, then produced empty stop turns while the done-gate refused x3 (deliverable blocker with zip guidance shown), then finished. No tool call after the reads: weak-model give-up on this task, gate and governor mechanics measured working. High run-to-run variance on the same task (#14 wrote, #16 did not).
+
+## Verifier quality measured (scripts/measure_verifier.py): precision 1.0, recall 6/7
+
+Constructed multi-file ledger (6 mentions / 3 entities, units mm,m,cm,kN,lbf,m3/h; 2 hard constraints) plus 3 benign variants and 7 single-defect mutations, run through `ledgermesh.verifiers.verify_ledger`.
+
+- Clean ledgers: 4/4 not flagged -> false-positive rate 0.000 (variants: rounding within 0.1% tolerance, an extra agreeing file in inches, a waived violation).
+- Mutations: 6/7 detected -> recall 0.857. Detected: value disagreement across files, unit dimension mismatch, constraint violation, load over limit, bad threshold unit, missing entity.
+- Missed: duplicate locator across DIFFERENT entities (same file+locator, different entity key). The duplicate check in identity.group_findings only scans within one identity group, so a cross-entity locator clash is not reported. Recorded as a measured limitation, not claimed as passing.
+- Cross-file identity: 2 entity groups span multiple files (tray_width over 3 files in mm/m/cm; anchor_load over 2 files in kN/lbf), both agree after SI conversion; base ledger `ok=True`, gate allows finish.
+
+Bug found and fixed by this measurement: `Register.record()` overwrote a WAIVED row with FAIL and cleared the waiver reason (waivers are applied before evaluation), so a waived hard constraint still blocked the done-gate. Now a failing re-check keeps WAIVED (evidence updated) and a passing re-check clears it. tests/test_register.py::test_waiver_survives_failing_reevaluation added; 22 tests passed (register, verifiers, salvage).

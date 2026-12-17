@@ -82,6 +82,21 @@ class TestRegister(unittest.TestCase):
         self.assertEqual(r.get("c1").waiver_reason,
                          "superseded by addendum 3")
 
+    def test_waiver_survives_failing_reevaluation(self):
+        r = reg_with(Constraint(id="c1", kind=HARD))
+        r.waive("c1", "owner accepted the deviation")
+        # A later failing evaluation must not overwrite the waiver
+        # (measured defect: WAIVED became FAIL and the gate blocked).
+        r.record("c1", False, "still exceeds the limit")
+        self.assertEqual(r.get("c1").status, "WAIVED")
+        self.assertEqual(r.get("c1").waiver_reason,
+                         "owner accepted the deviation")
+        self.assertTrue(r.done_gate().allowed)
+        # A passing re-check clears the waiver.
+        r.record("c1", True, "revised design passes")
+        self.assertEqual(r.get("c1").status, "PASS")
+        self.assertEqual(r.get("c1").waiver_reason, "")
+
     def test_summary_counts(self):
         r = reg_with(Constraint(id="a", kind=HARD),
                      Constraint(id="b", kind=HARD),
