@@ -33,7 +33,7 @@ t = t.replace("model_api: google-cloud/claude-opus-5-5",
               f"model_base_url: {base}", 1)
 # tight governor for dev volume
 caps = {"LM_MAX_INPUT_TOKENS": "250000", "LM_EARLY_WRITE_TURNS": "6",
-        "LM_STOP_NO_WRITE_TURNS": "12", "LM_VERIFY_BY_TURNS": "8",
+        "LM_STOP_NO_WRITE_TURNS": "30", "LM_VERIFY_BY_TURNS": "8",
         "LM_APPEND_ONLY_PREFIX": "1", "LM_MAX_OUTPUT_TOKENS": "512",
         "LM_REQUIRE_READ": "1", "LM_CONTEXT_WINDOW": "32768",
         "LM_GATE_REFUSALS": "3"}

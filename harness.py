@@ -1588,9 +1588,13 @@ class Agent:
             "absolute path listed. Do not guess relative paths."
         )
       elif not self._read_done:
+        # Measured: offering read_file first makes weak models hallucinate
+        # filenames (repeated wrong-path errors). Force a listing first;
+        # the model then reads paths it has actually seen.
         nxt = (
-            "Your first action must be a tool call: read_file on the "
-            "task brief file in the workdir, or bash ls of the workdir."
+            "Your first action MUST be a bash tool call: ls "
+            f"{self.session.workdir} (and ls -R if needed to see "
+            "subdirectories). Do NOT guess any filename before listing."
         )
       elif self._writes == 0 and self._explore >= 3:
         dest = self._deliverable_path or "the deliverable path named in the task"
