@@ -334,6 +334,69 @@ def clip(text: str, limit: int = TOOL_RESULT_CHARS) -> str:
   )
 
 
+def salvage_tool_call(text: str) -> tuple[str, str] | None:
+  """Salvages a truncated `{"tool_call": {...}}` JSON object.
+
+  Measured on v17: long tool-call JSON (e.g. a verify_ledger ledger) is cut
+  at the output-token cap, the shim cannot parse it, and it comes back as
+  plain content. Closing the open string/brackets recovers the call.
+
+  Args:
+    text: Model content, possibly starting with `{"tool_call"`.
+
+  Returns:
+    `(name, arguments_json)` when a tool name can be recovered, else None.
+  """
+  s = (text or "").lstrip()
+  if not s.startswith("{"):
+    return None
+  candidates = []
+  for cut in (len(s),):
+    part = s[:cut]
+    # progressive fallback: drop a trailing incomplete token after a comma
+    for _ in range(6):
+      stack: list[str] = []
+      in_str = esc = False
+      for ch in part:
+        if in_str:
+          if esc:
+            esc = False
+          elif ch == "\\":
+            esc = True
+          elif ch == '"':
+            in_str = False
+        elif ch == '"':
+          in_str = True
+        elif ch in "{[":
+          stack.append(ch)
+        elif ch in "}]":
+          if stack:
+            stack.pop()
+      fixed = part
+      if esc:
+        fixed = fixed[:-1]
+      if in_str:
+        fixed += '"'
+      fixed += "".join("}" if c == "{" else "]" for c in reversed(stack))
+      candidates.append(fixed)
+      i = part.rfind(",")
+      if i < 0:
+        break
+      part = part[:i]
+  for blob in candidates:
+    try:
+      obj = json.loads(blob)
+    except Exception:
+      continue
+    tc = obj.get("tool_call") or obj
+    if isinstance(tc, dict) and tc.get("name"):
+      args = tc.get("arguments")
+      if not isinstance(args, str):
+        args = json.dumps(args or {}, ensure_ascii=False)
+      return str(tc["name"]), args
+  return None
+
+
 def parse_arguments(call: dict[str, Any]) -> dict[str, Any] | str:
   """Parses a tool call's arguments into a dict or returns an error string.
 
@@ -1743,6 +1806,23 @@ class Agent:
             ),
         )
       reply.add_call(c)
+    if not reply.calls and (content or "").lstrip().startswith(
+        '{"tool_call"'
+    ):
+      # Measured: tool-call JSON cut at the output cap comes back as text.
+      salvaged = salvage_tool_call(content)
+      if salvaged:
+        name, args = salvaged
+        reply.add_call(types.SimpleNamespace(
+            index=None,
+            id="",
+            type="function",
+            function=types.SimpleNamespace(name=name, arguments=args),
+        ))
+        await self.session.log(
+            f"ledgermesh: salvaged truncated tool_call {name}"
+            f" ({len(content)} chars)"
+        )
     finish = (getattr(choices[0], "finish_reason", None) if choices else None)
     reply.finish = (
         "tool_calls" if reply.calls
