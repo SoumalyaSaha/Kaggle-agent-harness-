@@ -900,6 +900,7 @@ class Agent:
     # Read-before-write governor (measured failure: first action was a
     # 12-byte stub write_file to a wrong path, no task file ever read).
     self._read_done = False
+    self._read_attempts = 0
     # Expected deliverable path parsed generically from the instruction
     # (first absolute /output/ path with a document extension), or None.
     instr = getattr(session, "instruction", "") or ""
@@ -908,7 +909,7 @@ class Agent:
     )
     hits = [h for h in hits if "/output/" in h]
     self._deliverable_path = hits[0] if hits else None
-    self._gate_warned: set[str] = set()
+    self._gate_warned: list[str] = []
     self._gate_on = os.environ.get("LEDGERMESH_DONE_GATE", "hard") != "off"
 
   async def run(self) -> str:
@@ -1032,7 +1033,14 @@ class Agent:
           # its deliverables; the same blockers again let the finish stand
           # (the finish-margin check at the top still bounds the loop).
           blockers = self._gate_blockers()
-          if blockers and blockers not in self._gate_warned:
+          # Refusals per distinct blocker set: 1 by default (declared
+          # path); LM_GATE_REFUSALS raises it for weaker local models
+          # that otherwise finish after a single refused attempt.
+          try:
+            max_refusals = max(1, int(os.environ.get("LM_GATE_REFUSALS", "1")))
+          except ValueError:
+            max_refusals = 1
+          if blockers and self._gate_warned.count(blockers) < max_refusals:
             self._gate_warned.add(blockers)
             nudges = 0
             self.messages.append({
@@ -1570,7 +1578,14 @@ class Agent:
     if tool_choice == "auto" and self.tools:
       # State-aware next action (measured on v17: a fixed "read task.md"
       # reminder made the model loop re-reading the same file, writes=0).
-      if not self._read_done:
+      if not self._read_done and self._read_attempts >= 1:
+        nxt = (
+            "Previous read_file attempts failed (wrong path). Locate "
+            "the files first: bash ls of the workdir and its "
+            "subdirectories (or find), then read_file with the exact "
+            "absolute path listed. Do not guess relative paths."
+        )
+      elif not self._read_done:
         nxt = (
             "Your first action must be a tool call: read_file on the "
             "task brief file in the workdir, or bash ls of the workdir."
@@ -2031,8 +2046,16 @@ class Agent:
           "error:"
       ):
         self._writes += 1  # cost-governor early-deliverable checkpoint
-      if name == "read_file" and not result.startswith("error:"):
-        self._read_done = True
+      if name == "read_file":
+        self._read_attempts += 1
+        if result.startswith("error:"):
+          result += (
+              "\nHint: that path does not exist. Use bash ls or find "
+              f"under {self.session.workdir} to locate the file, then "
+              "retry read_file with the absolute path shown."
+          )
+        else:
+          self._read_done = True
       if (
           name == "bash"
           and result.startswith("exit code 0")

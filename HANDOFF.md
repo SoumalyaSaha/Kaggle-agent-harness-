@@ -601,3 +601,9 @@ v17 kernel gates (kernel log): `GPU_RESIDENCY_OK total_used_MiB=17772` at 32k co
 Smoke #5 measured: score 0.0, status ok, **seconds 33**, tokens input 161480 / output 208, reward 0.0, deliverable 0 bytes (capture files {}). Trajectory: 4 tool calls, all read_file (task.md correct path x2 interleaved with wrong relative `task.md` x2); writes 0, verify_ledger 0. Agent log shows done-gate refused first finish (verify_ledger never called), model then repeated read_file and finished. Failure class: model behavior loop — fixed "read task.md" reminder anchors it; no progress to explore/write.
 
 Fix: trailing reminder in `_read_nonstream` is now state-aware (not _read_done -> read/ls; read but writes==0 -> do not re-read, explore or write skeleton; writes>0 but no ledger -> verify_ledger/improve; else progress-or-verify, no repeated identical calls). Generic governor state only, no task-specific branching. py_compile OK. Rerun governed smoke on v17.
+
+## Smoke #6 on v17 (state-aware reminder), run ledgermesh-gemma-20261217-131621: wrong-path reads, ls ok, early finish
+
+Measured: score 0.0, status ok, seconds 31, tokens input 67451 / output 146, deliverable 0 bytes. Trajectory: read_file x2 (both wrong paths `/filesystem/task.md` -> error), then bash ls of the project dir succeeded (listed task.md + document dirs), then model finished; done-gate refusal (verify_ledger never called) was spent once and the repeat finish stood. Writes 0, verify_ledger 0.
+
+Generic fixes: read_file errors now append a locate-with-ls/find hint (absolute paths only); state reminder switches to locate-first guidance after a failed read (`_read_attempts`); done-gate refusals per blocker set are env-tunable via `LM_GATE_REFUSALS` (default 1 = declared path unchanged; dev caps set 3) with counter list instead of a set. Tests: py_compile OK, test_harness_remedy.py 10 passed.
