@@ -725,3 +725,11 @@ Measured: score 0.000, status ok, 190 s, tokens input 271,085 / output 7,616, 25
 Remaining defects: after three valid writes the model mutated the path (/app3, /appn) and wrote outside the workspace; verify_ledger was never called because the 250k input budget stopped the run first.
 
 Fixes: write/edit paths outside the workspace (workdir, project dir, /tmp, deliverable path) are refused with an error; dev LM_VERIFY_BY_TURNS 8 -> 4 so the verify checkpoint comes earlier. Tests: 89 passed.
+
+## Smoke #19 on v18 (run ledgermesh-gemma-20261217-164535, data-hall-mep-routing): workspace guard worked, verify still skipped
+
+Measured: score 0.000, status ok, 258 s, tokens input 280,064 / output 10,388, 24 turns, tool calls exec 2 + read_file 2 + write_file 18, writes 18 (all at the correct deliverable path - the workspace guard stopped the /app3, /appn drift), verify_ledger 0, deliverable captured `output/solution.py` 1196 B, graded `ERR_EXEC` (`SyntaxError: invalid syntax` - the file is prose fragments, first write was append=true to a missing file, later writes overwrote with fragments).
+
+Remaining: the model never calls verify_ledger on its own; it rewrites the same file until the 250k input budget stops the run.
+
+Fix: hard verify checkpoint - after a write with no ledger check by LM_VERIFY_BY_TURNS, the next request offers only the verify_ledger tool and the reminder demands it. Tests: 89 passed.

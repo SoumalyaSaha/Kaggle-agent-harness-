@@ -1050,6 +1050,7 @@ class Agent:
       self._project_dir = None
     self._gate_warned: list[str] = []
     self._gate_on = os.environ.get("LEDGERMESH_DONE_GATE", "hard") != "off"
+    self._force_verify = False
 
   async def run(self) -> str:
     """Runs the agent tool-calling loop until the task is complete.
@@ -1101,6 +1102,16 @@ class Agent:
             "Input-token budget reached; stopping to cap cost."
         )
       action = self._checkpoint()
+      # Hard verify checkpoint (measured on v18: the model kept rewriting the
+      # same file and never called verify_ledger until the input budget ended
+      # the run). After a write with no ledger check by the verify turn, the
+      # next request offers only verify_ledger.
+      self._force_verify = (
+          self._gate_on
+          and self._writes > 0
+          and not self._ledger_called
+          and self._turns >= LM_VERIFY_BY_TURNS
+      )
       if action == "stop":
         await self.session.log(
             f"ledgermesh: no deliverable written by turn {self._turns};"
@@ -1738,10 +1749,24 @@ class Agent:
     # prompt the model answers in prose and never emits a shim tool call;
     # a final user reminder flips it to a tool_call in ~1.5 s).
     send_messages = shim_messages(list(messages))
+    tools_sent = self.tools
+    if self._force_verify:
+      tools_sent = [
+          t for t in (self.tools or [])
+          if (t.get("function") or {}).get("name") == "verify_ledger"
+      ] or self.tools
     if tool_choice == "auto" and self.tools:
       # State-aware next action (measured on v17: a fixed "read task.md"
       # reminder made the model loop re-reading the same file, writes=0).
-      if not self._read_done and self._read_attempts >= 1:
+      if self._force_verify:
+        nxt = (
+            "Next action MUST be verify_ledger, the only tool available "
+            "now. Call it with your ledger: mentions for every quantity "
+            "that appears in more than one file (id, file, locator, "
+            "label, value, unit, entity) plus every hard constraint. "
+            "Keep it short enough to fit in one reply."
+        )
+      elif not self._read_done and self._read_attempts >= 1:
         nxt = (
             "Previous read_file attempts failed (wrong path). Locate "
             "the files first: bash ls of the workdir and its "
@@ -1836,7 +1861,7 @@ class Agent:
       completion = await client.chat.completions.create(
           model=MODEL,
           messages=marked(send_messages),
-          tools=self.tools,
+          tools=tools_sent,
           tool_choice=tool_choice,
           stop=["<|im_end|>", "<|im_start|>", "<|end_of_turn|>", "<end_of_turn>"],
           # Low temperature for strict JSON tool calls on the shim path
