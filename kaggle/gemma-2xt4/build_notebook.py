@@ -405,7 +405,7 @@ import subprocess, time
 
 start = time.time()
 n = 0
-while time.time() - start < 55 * 60:
+while time.time() - start < 11 * 60 * 60:
     time.sleep(60)
     n += 1
     try:

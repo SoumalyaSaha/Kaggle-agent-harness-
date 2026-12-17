@@ -41,6 +41,8 @@ Nothing is claimed that was not run.
 - **Action (v12, pushed):** added a small in-notebook OpenAI-compatible shim (port 8000) in front of llama-server (port 8001). When request contains `tools`, shim injects tool schema into prompt, forwards without `tools`, parses JSON tool-call response into OpenAI `tool_calls`. GATE 3 still required before READY. Pending measured result.
 - **v12 measured result:** build rc=0 (2205s), GPU 17100 MiB OK, LOCAL_INFERENCE_OK 30.22 tok/s, but **TOOL_CALL_GATE FAILED** (`tool_calls=[]`) — however model output DID contain valid JSON `{"tool_call":{"name":"calculator","arguments":{"expr":"2+2"}}}` followed by extra tokens; shim parser failed due to greedy regex. 
 - **Action (v13, pushed):** fixed shim parser (balanced-brace JSON extraction, strips chat-template tokens). Pending measured result.
+- **v13 measured result (COMPLETE):** build rc=0 (2164s), GPU_RESIDENCY_OK 17100 MiB, LOCAL_INFERENCE_OK 31.19 tok/s. **TOOL_CALL_GATE PASS**: `tool_calls=[{"name":"calculator","arguments":"{\"expr\":\"2+2\"}"}]` content empty. Tunnel URL obtained (not stored in repo); keep-alive ran 55 min then kernel ended (tunnel dead). External verification was not captured before end-of-keepalive in this run.
+- **Action (v14, pushing):** same as v13 but keep-alive extended to 11h to avoid mid-batch tunnel death; will re-prove GPU mem + localhost + tool-call + external inference before use.
 
 ## Update — GLM-5.2 dev testing (2026-12-16, session 2)
 
