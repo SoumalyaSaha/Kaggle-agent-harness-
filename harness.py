@@ -2316,6 +2316,13 @@ class Agent:
       The tool output or error string.
     """
     key = name + "|" + json.dumps(args, sort_keys=True, default=str)
+    if self._force_verify and name != "verify_ledger":
+      # Measured on v18: restricting the offered tools is not enough, the
+      # model emits write_file anyway and the shim executes it.
+      return (
+          "error: verify_ledger is the only tool available right now "
+          "(done-gate checkpoint). Call verify_ledger with your ledger."
+      )
     if key == self._last_key and self._last_was_error:
       self._repeat += 1
     else:

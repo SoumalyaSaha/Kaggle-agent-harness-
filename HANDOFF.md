@@ -733,3 +733,9 @@ Measured: score 0.000, status ok, 258 s, tokens input 280,064 / output 10,388, 2
 Remaining: the model never calls verify_ledger on its own; it rewrites the same file until the 250k input budget stops the run.
 
 Fix: hard verify checkpoint - after a write with no ledger check by LM_VERIFY_BY_TURNS, the next request offers only the verify_ledger tool and the reminder demands it. Tests: 89 passed.
+
+## Smoke #20 on v18 (run ledgermesh-gemma-20261217-165253, data-hall-mep-routing): verify checkpoint ignored
+
+Measured: score 0.000, status ok, 158 s, tokens input 266,205 / output 5,146, 41 turns, tool calls exec 1 + read_file 6 + write_file 32, writes 32, verify_ledger 0, deliverable captured `output/solution.py` 7,983 B, graded `ERR_EXEC` (`SyntaxError` at line 12). Restricting the offered tool list to verify_ledger did not stop write_file calls: the shim parses any tool name the model emits. The model appended a 254-byte chunk to the same file 25+ times.
+
+Fix: hard rejection - while the verify checkpoint is active, any tool call other than verify_ledger returns an error and is not executed. Tests: 89 passed.
