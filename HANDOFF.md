@@ -675,3 +675,17 @@ Bug found and fixed by this measurement: `Register.record()` overwrote a WAIVED 
 
 - Done-gate on vs off over 4 fixed states: gate ON blocks 3/4 (no write + no ledger; deliverable but no ledger; ledger but no write) and allows only the fully-clean state; gate OFF blocks 0/4. The ablation shows the gate is what enforces write+verify, and it does not block a genuinely complete state.
 - Truncated tool-call salvage on vs off over 5 samples: 0/4 truncated samples parse without salvage; salvage recovers 4/4 (write_file mid-content, verify_ledger mid-array, bash mid-command, complete call) and correctly leaves a prose sample unrecovered.
+
+## Small batch of 5, second run with salvage/zip fixes (run ledgermesh-gemma-20261217-141623)
+
+All scores 0.000 (Gemma 4 26B A4B Q4 is far below the engineering bar on these tasks), but plumbing improved: 4 of 5 tasks produced writes (first batch: 1 of 5), 2 artifacts usable, 1 grader failure.
+
+| task | score | sec | tok in/out | tool calls | writes | captured deliverable | failure class |
+|---|---|---|---|---|---|---|---|
+| frame-extension-method | 0.000 | 21 | 45,985/237 | exec 1, read 1 | 0 | none (final text "I'll write the method_note.md file first") | announce-then-stop |
+| data-center-site-model | 0.000 | 32 | 44,460/522 | exec 1, read 1, write 1 | 1 | model.ifc 629 B -> grader IFC_INVALID (file:parse_error) | invalid IFC, no contract read |
+| eor-review-corrections | 0.000 | 30 | 109,824/215 | exec 2, read 1 | 0 | none | exploration then stop |
+| foundation-strategy | 0.000 | 214 | 272,689/8,853 | exec 1, write 4 | 4 | submission.zip 717 B + foundation_geometry.json (399/833/823 B versions) | weak content; real writes at correct paths |
+| fire-test-validation-memo | 0.000 | 63 | 68,346/1,852 | exec 2, read 2, write 3 | 3 | Phase_1_Validation_Memo.docx 2,384 B | grader failed HTTP 524 (judge through tunnel timed out, 3 gradings) |
+
+Notes: foundation-strategy hit 34 turns / 272k input tokens; the output-token cap and salvage kept it running instead of looping on unparsable JSON. fire-test's 524 is the judge (Gemma via the tunnel) timing out during grading, not the harness; regrade is possible with `eval/run.py --regrade` once the judge path is stable. Artifacts: 2 of 29 dev tasks usable (foundation-strategy, data-center-site-model).
