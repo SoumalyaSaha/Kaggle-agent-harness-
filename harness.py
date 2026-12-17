@@ -868,6 +868,14 @@ class Agent:
     # when the context window has less room beside the prompt.
     self.output_ceiling = int(os.environ.get("MAX_OUTPUT_TOKENS", "32000"))
     self.context_window: int | None = None  # learned from a context-full error
+    if os.environ.get("MODEL_BASE_URL") and os.environ.get("LM_CONTEXT_WINDOW"):
+      # Shim endpoints reject oversize prompts as opaque 502s (no
+      # context-full error to learn from), so preset the known window:
+      # output_limit/compaction then respect it. Declared path unaffected.
+      try:
+        self.context_window = int(os.environ["LM_CONTEXT_WINDOW"]) or None
+      except ValueError:
+        self.context_window = None
     self.max_output = self.output_ceiling  # the limit the last call asked for
     # max_tokens once an endpoint refuses this one
     self.token_limit = "max_completion_tokens"

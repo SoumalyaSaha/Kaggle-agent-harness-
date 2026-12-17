@@ -580,3 +580,14 @@ SHIM_REQ/SHIM_RES from kernel log (v16_smoke_stream.txt) during the smoke are th
 External A/B probe (same SYSTEM + instruction + 5 tools through the tunnel): BASE -> prose plan, tool_calls null, 12.3 s. With one trailing user reminder ("reply MUST be exactly one JSON object ... first action must be a tool call") -> `tool_calls=[{"name":"read_file","arguments":"{\"path\": \"task.md\"}"}]`, finish=tool_calls, 1.5 s. Fix implemented client-side in harness.py `_read_nonstream` (trailing reminder appended when tool_choice=auto and tools present; py_compile OK). No kernel rebuild needed.
 
 EOS stop re-verified on v16 externally: plain prompt with stop list -> content exactly 'OK', finish=stop, 0.76 s.
+
+## Smoke #4 on v16 (reminder fix), run ledgermesh-gemma-20261217-122047: turn1 read ok, turn2 prompt-size 502 — isolated
+
+Measured: score 0.0, status `harness: NonZeroAgentExitCodeError`, seconds 243, tokens input 6484 / output 51, deliverable 0 bytes, writes 0, verify_ledger 0. Trajectory: 1 tool call executed (`read_file` task.md, 20,962 bytes) — reminder fix works for turn 1 (SHIM_RES finish=tool_calls tc=['read_file'], 51 output tokens with EOS stop).
+
+Turn 2 failure isolated externally through the tunnel (same v16 server):
+- Exact turn-2 replica payload 47,502 bytes -> HTTP 502 in 1.9 s (body `error code: 502`).
+- A_small 21,527 bytes -> 200 in 4.8 s. B_double_user 42,899 bytes (no tool roles) -> 502 in 0.6 s. C_tool_trunc 23,768 bytes -> 200 in 11.7 s. D_tool_full 43,117 bytes -> 502 in 0.7 s. E_alive after -> 200, content 'OK' in 0.9 s (server survives).
+- Conclusion: trigger is prompt size vs server `-c 8192` context, not tool-role structure. Turn-2 prompt = system + 20,884-char instruction + 20,962-char tool result + injected tool schemas ≈ 12k tokens > 8192. Shim shows SHIM_REQ with no SHIM_RES and harness retries at 5/15/30/60/120 s waits (+~1 s attempt) — llama-server rejects oversize prompts fast and the tunnel surfaces 502; compaction never triggers because the harness does not know the window (`compact_at` uses a large default when `context_window` is None, and the 502 never teaches it).
+
+Fix for v17: kernel `-c 8192` -> `-c 32768`; harness presets `context_window` from `LM_CONTEXT_WINDOW` env when MODEL_BASE_URL is set (declared-model path unchanged), so output_limit/compaction respect the real window. Dev caps add LM_CONTEXT_WINDOW=32768.

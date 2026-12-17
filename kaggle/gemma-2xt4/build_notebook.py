@@ -142,7 +142,7 @@ BASE = f"http://127.0.0.1:{PORT}"
 UPSTREAM_BASE = f"http://127.0.0.1:{UPSTREAM}"
 MODEL_ID = "gemma-4-26b-a4b-q4"
 SERVER_LOG = "/tmp/llama-server.log"
-cmd = [LLAMA_SERVER, "-m", MODEL_PATH, "-ngl", "99", "-c", "8192",
+cmd = [LLAMA_SERVER, "-m", MODEL_PATH, "-ngl", "99", "-c", "32768",
        "-b", "512", "--host", "127.0.0.1", "--port", str(UPSTREAM),
        "--parallel", "1", "--jinja"]
 print("starting:", " ".join(cmd), flush=True)
