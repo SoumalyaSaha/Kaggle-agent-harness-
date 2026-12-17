@@ -53,9 +53,28 @@ what the report names (or waived a constraint with a recorded reason).
 
 ### 2.4 Dev-set runs (Gemma dev model)
 
-<!-- FILL FROM VOLUME RUN -->
-- Small batch of 5 (run 20261217-141623): all 0.000; 4/5 produced writes;
-  2 artifacts usable; 1 grader failure (HTTP 524 from the judge).
+Small batch of 5, second run (run `20261217-141623`): all scores 0.000.
+
+| task | score | sec | tok in/out | tool calls | writes | captured deliverable | failure class |
+|---|---|---|---|---|---|---|---|
+| frame-extension-method | 0.000 | 21 | 45,985/237 | exec 1, read 1 | 0 | none | announce-then-stop |
+| data-center-site-model | 0.000 | 32 | 44,460/522 | exec, read, write | 1 | model.ifc 629 B -> IFC_INVALID (parse_error) | invalid IFC |
+| eor-review-corrections | 0.000 | 30 | 109,824/215 | exec 2, read 1 | 0 | none | exploration then stop |
+| foundation-strategy | 0.000 | 214 | 272,689/8,853 | exec 1, write 4 | 4 | submission.zip 717 B + foundation_geometry.json | weak content |
+| fire-test-validation-memo | 0.000 | 63 | 68,346/1,852 | exec 2, read 2, write 3 | 3 | Phase_1_Validation_Memo.docx 2,384 B | grader HTTP 524 (judge timeout) |
+
+A volume run over all 29 dev tasks was started and stopped on request while the
+dev set was still downloading (no trial had run), so no volume numbers are
+claimed here.
+
+### 2.5 Tool-call reliability on the shim path
+
+Across the recorded runs, turns with no parsed tool call split into empty
+content and tool-call JSON cut at the output cap. Client-side fixes (no change
+to the serving kernel): flatten OpenAI `tool`/`tool_calls` messages to plain
+text for the shim, sample at temperature 0.2, retry an empty turn once at
+temperature 0, salvage truncated tool-call JSON (closing open strings and
+brackets), and clip tool results to 6,000 characters. Unit tests: 84 passed.
 
 ## 3. Cost
 
