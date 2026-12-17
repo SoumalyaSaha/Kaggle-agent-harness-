@@ -63,9 +63,14 @@ class TestShrinkForCredits(unittest.TestCase):
         a = self.agent()
         # Never called: gate reports the missing verification.
         self.assertIn("has not been called", a._gate_blockers())
-        # A clean verification clears the blockers.
+        # A clean verification clears the ledger blocker, but the
+        # deliverable gate still refuses while nothing was written.
         a.verify_ledger({"ledger": {"mentions": [], "constraints": []}})
         self.assertTrue(a._ledger_called)
+        self.assertNotIn("has not been called", a._gate_blockers())
+        self.assertIn("nothing has been written", a._gate_blockers())
+        # After a successful write the gate is clean.
+        a._writes = 1
         self.assertEqual(a._gate_blockers(), "")
 
     def test_retry_after_from_message(self):

@@ -627,3 +627,21 @@ Smoke #11 on data-hall-mep-routing (run ledgermesh-gemma-20261217-133258): **plu
 Failure class: model quality, not plumbing — task is a vision task (seven PNG drawing sheets, "read them as images"); the shim path is text-only, so read_file of A-101.png fed binary garbage to the model (263547 bytes); the model then wrote a 462 B stub solution.py with empty function bodies and missing `import sys`; grader: `exec_status ERR_EXEC`, `IndentationError: expected an indented block after function definition on line 22`. Also probed `ifcopenshell.exe --version` -> command not found (exit 127).
 
 Conclusion: governed tool loop, EOS stop, read-before-write, deliverable-path gate, verify_ledger done-gate and artifact capture all measured working on v17. Remaining zero score is weak-model output quality on vision-required task. Next: pick a text-only dev task for smoke #12 / small batch 5 (vision tasks are out of scope for text-only shim).
+
+## Small batch of 5 on v17 (run ledgermesh-gemma-20261217-134310): all 0.000, measured breakdown
+
+Governed caps unchanged (output 512, input 250k, stop-no-write 30, gate refusals 3). Tasks chosen text-heavy (no PNG-only vision task). Totals: input 395,989 tokens / output 1,192 tokens; wall 142 s across 5 tasks; 1 of 5 left a usable artifact (12 B).
+
+| task | score | sec | tok in/out | tool calls | writes | verify_ledger | deliverable | failure class |
+|---|---|---|---|---|---|---|---|---|
+| frame-extension-method | 0.000 | 33 | 105,736/378 | bash 2, read_file 1 | 1 | 0 | 0 B captured (wrote `/filesystem/output/construction_sequence.csv`, 257 B, wrong dir) | relative path resolved against workdir `/filesystem` instead of project dir; deliverable gate only checked ledger |
+| data-center-site-model | 0.000 | 18 | 19,532/123 | bash 1 | 0 | 1 (empty ledger) | 0 B (grader EXTRACTION_FAILED, no IfcBuilding) | gave up after `ls`; empty ledger passed old gate |
+| eor-review-corrections | 0.000 | 34 | 117,762/293 | bash 1, read_file 2 | 0 | 0 | 0 B | read task.md 14,036 B OK, then hallucinated PDF path -> error, stopped |
+| foundation-strategy | 0.000 | 29 | 93,566/209 | bash 2, write_file 1 | 1 | 0 | 12 B `submission.zip` ("ZIP skeleton") | stub content; gate refused x3 then allowed finish |
+| fire-test-validation-memo | 0.000 | 28 | 59,393/189 | bash 3 (ls, ls, ls -R) | 0 | 0 | 0 B | exploration only, then finished |
+
+Generic fixes from this batch:
+- Project directory parsed from instruction (`You are working in \`<dir>\``): relative read/write/edit paths and bash cwd resolve in the project dir when workdir is a parent (`/filesystem`, `/app/files`). Measured failure: frame-extension-method wrote to `/filesystem/output/...` (not captured).
+- Deliverable gate in `_gate_blockers`: refuses finish when the instruction names an `/output/` deliverable path and it has not been written (`_deliverable_written`), or when no path is named and `_writes == 0`; combined with the ledger blocker. Trailing reminder names the exact deliverable path when known.
+- `read_file`: binary guard extended to PDF magic and strict UTF-8 decode failure (returns notice instead of dumping bytes).
+- Tests: test_harness_remedy.py updated for deliverable gate, 10 passed; py_compile OK.

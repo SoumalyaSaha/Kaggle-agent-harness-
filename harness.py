@@ -43,6 +43,7 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import sys
 import types
 from typing import Any
@@ -911,6 +912,19 @@ class Agent:
     )
     hits = [h for h in hits if "/output/" in h]
     self._deliverable_path = hits[0] if hits else None
+    self._deliverable_written = False
+    # Project directory named in the instruction ("You are working in
+    # `<dir>`"). Measured on dev tasks: workdir can be a parent
+    # (/filesystem or /app/files) while the task files and the output/
+    # dir live in the nested project directory; relative paths and bash
+    # must resolve there, not in the parent.
+    m = re.search(r"working in\s+`(/[^`]+)`", instr)
+    pdir = m.group(1).rstrip("/") if m else None
+    wd = (self.session.workdir or "/").rstrip("/") or "/"
+    if pdir and (pdir == wd or pdir.startswith(wd + "/")):
+      self._project_dir = pdir
+    else:
+      self._project_dir = None
     self._gate_warned: list[str] = []
     self._gate_on = os.environ.get("LEDGERMESH_DONE_GATE", "hard") != "off"
 
@@ -1593,8 +1607,9 @@ class Agent:
         # the model then reads paths it has actually seen.
         nxt = (
             "Your first action MUST be a bash tool call: ls "
-            f"{self.session.workdir} (and ls -R if needed to see "
-            "subdirectories). Do NOT guess any filename before listing."
+            f"{self._project_dir or self.session.workdir} (and ls -R if "
+            "needed to see subdirectories). Do NOT guess any filename "
+            "before listing."
         )
       elif self._writes == 0 and self._explore >= 3:
         dest = self._deliverable_path or "the deliverable path named in the task"
@@ -1611,6 +1626,14 @@ class Agent:
             "Next action must move forward: bash ls/find the document "
             "tree, read the governing document it names, or write_file "
             "a first skeleton deliverable at its final path."
+        )
+      elif self._deliverable_path and not self._deliverable_written:
+        nxt = (
+            f"The required deliverable is {self._deliverable_path}. "
+            "Next action MUST create that exact file: write_file to that "
+            "path (append=true for later parts) or bash (e.g. python3 "
+            "zipfile) to build it from your files. Relative paths resolve "
+            f"in {self._project_dir or self.session.workdir}."
         )
       elif not self._ledger_called:
         nxt = (
@@ -1949,18 +1972,37 @@ class Agent:
     """
     if not self._gate_on:
       return ""
+    parts: list[str] = []
+    # Deliverable gate (measured on dev batch: the model finished with no
+    # deliverable or with only a 12-byte stub elsewhere; the gate only
+    # checked verify_ledger). A named deliverable path must have been
+    # written; when the instruction names no path, at least one file
+    # must have been written.
+    if self._deliverable_path and not self._deliverable_written:
+      parts.append(
+          "LedgerMesh: the deliverable "
+          f"{self._deliverable_path} has not been written yet. Write it "
+          "with write_file (or bash) before finishing."
+      )
+    elif not self._deliverable_path and self._writes == 0:
+      parts.append(
+          "LedgerMesh: nothing has been written yet. Write the "
+          "deliverable file named in the task before finishing."
+      )
     if not self._ledger_called:
       # Measured on a real dev task: the model can finish without ever
       # calling verify_ledger, leaving the gate nothing to check. Refuse
-      # once (the warned-signature set bounds this to a single nudge)
+      # once (the warned-signature list bounds this to a single nudge)
       # until at least one verification has run.
-      return (
+      parts.append(
           "LedgerMesh: verify_ledger has not been called yet in this"
           " run. Call it with your ledger (mentions for every quantity"
           " that appears in more than one file, plus every hard"
           " constraint) and fix what it reports before finishing."
       )
-    return self._ledger_blockers
+    if self._ledger_blockers:
+      parts.append(self._ledger_blockers)
+    return "\n".join(parts)
 
   def verify_ledger(self, args: dict[str, Any]) -> str:
     """Runs the LedgerMesh verifiers over a ledger payload (tool handler).
@@ -2081,6 +2123,10 @@ class Agent:
           "error:"
       ):
         self._writes += 1  # cost-governor early-deliverable checkpoint
+        if self._deliverable_path and self.path(
+            str(args.get("path", "") or "")
+        ) == self._deliverable_path:
+          self._deliverable_written = True
       if name == "read_file":
         self._read_attempts += 1
         if result.startswith("error:"):
@@ -2125,11 +2171,8 @@ class Agent:
     Returns:
       The resolved container path string.
     """
-    return (
-        path
-        if path.startswith("/")
-        else posixpath.join(self.session.workdir, path)
-    )
+    base = self._project_dir or self.session.workdir
+    return path if path.startswith("/") else posixpath.join(base, path)
 
   async def bash(self, command: str, timeout_sec: int = 120) -> str:
     """Executes `command` with bash in the task container.
@@ -2146,6 +2189,12 @@ class Agent:
     left = self.session.time_left()
     if left is not None:
       cap = min(cap, max(1, int(left - self.finish_margin)))
+    if (
+        self._project_dir
+        and self._project_dir != (self.session.workdir or "/").rstrip("/")
+        and not command.lstrip().startswith("cd ")
+    ):
+      command = f"cd {shlex.quote(self._project_dir)} && {command}"
     result = await self.session.exec(
         command, taskbridge.positive_int(timeout_sec, 120, cap)
     )
@@ -2165,12 +2214,19 @@ class Agent:
       Decoded file contents, or a notice if the file is binary or empty.
     """
     data = await self.session.read_file(self.path(path))
-    if b"\0" in data[:8192]:
+    if data[:4] == b"%PDF" or b"\0" in data[:8192]:
       return (
           f"{path} is a binary file ({len(data)} bytes); inspect it with bash"
-          " (python3, unzip -l, ...)"
+          " (python3, pdftotext, unzip -l, ...)"
       )
-    return data.decode("utf-8", "replace") or "(empty file)"
+    try:
+      text = data.decode("utf-8")
+    except UnicodeDecodeError:
+      return (
+          f"{path} is a non-UTF-8/binary file ({len(data)} bytes); extract "
+          "text from it with bash (python3, pdftotext, unzip, ...)"
+      )
+    return text or "(empty file)"
 
   async def write_file(
       self, path: str, content: str, append: bool = False
