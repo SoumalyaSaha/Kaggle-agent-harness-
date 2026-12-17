@@ -1521,6 +1521,42 @@ class Agent:
         // 4
     )
 
+  async def _read_nonstream(
+      self, reply: Reply, messages: list[dict[str, Any]], tool_choice: str
+  ) -> None:
+    """Reads one non-streaming chat completion into `reply`.
+
+    Used for shim-based openai-compatible endpoints that only implement
+    non-streaming chat completions (our tool shim).
+
+    Args:
+      reply: The `Reply` to populate.
+      messages: Conversation messages in Chat Completions format.
+      tool_choice: OpenAI `tool_choice` value.
+    """
+    completion = await client.chat.completions.create(
+        model=MODEL,
+        messages=marked(messages),
+        tools=self.tools,
+        tool_choice=tool_choice,
+        **self.effort,
+        **{self.token_limit: self.max_output},
+    )
+    msg = ((completion.choices or [{}])[0] or {}).get("message") or {}
+    if msg.get("content"):
+      reply.text = msg["content"]
+    for c in msg.get("tool_calls") or []:
+      reply.add_call(c)
+    choice = (completion.choices or [{}])[0] if completion.choices else {}
+    reply.finish = (
+        "tool_calls" if reply.calls
+        else (getattr(choice, "finish_reason", None) or "stop")
+    )
+    reply.usage = chat_usage(completion.usage)
+    for n, call in reply.calls.items():
+      call["id"] = call["id"] or f"call_{n}_{len(self.messages)}"
+      call["name"] = call["name"].split("<|")[0].strip()
+
   async def stream(
       self,
       messages: list[dict[str, Any]],
@@ -1553,6 +1589,11 @@ class Agent:
     async def read():
       if self.responses:
         await self.respond(reply, messages, tool_choice)
+        return
+      if os.environ.get("MODEL_BASE_URL"):
+        # Non-streaming path for shim-based openai-compatible endpoints
+        # (our tool shim only implements non-streaming chat completions).
+        await self._read_nonstream(reply, messages, tool_choice)
         return
       stream = await client.chat.completions.create(
           model=MODEL,
