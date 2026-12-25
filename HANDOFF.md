@@ -801,3 +801,11 @@ Follow-up reliability commit `dcd126e` (tests: 122 pass): bounded HTTP timeout o
 - `scripts/fuzz_verifier.py` (salted fault schedule): 60 faults, 55 detected, recall 0.9167; 40 clean variants, 0 flagged, precision 1.0; only miss family `duplicate_cross_group` 0/5 (known blind spot; target > 6/7 met).
 - `scripts/measure_dirty_bit.py`: 120 entities / 60 constraints / 40 steps / 5 repeats; 0 report mismatches between full and cached verify; full 10.5113 s vs cached 4.9732 s (wall cut 52.69%); group cache recompute 800/24,000 (96.67% cut); constraint recompute 430/12,000 (96.42% cut).
 - These are synthetic-state measurements only; A/B on real tasks at matched budget is pending Phase 3 data. `LM_DIRTY_VERIFY`, `LM_MARGIN_REPAIR`, `LM_PEER_RATING`, `LM_WORK_IR` all default OFF; the Phase 2 gate above ran with Phase 2 behavior only.
+
+## Phase 3 launch blocked by Docker socket (2026-12-25)
+
+The 29-task Phase 3 driver (`phase3_driver.py`, local only) was relaunched after fixing run-dir discovery (run dir can appear after the dev-task dataset download; tasks with missing reward plus an exception are marked `infra_failed` for retry). The dev-task dataset finished downloading (33,058 files cached).
+
+The eval then failed before any task started: `Docker failed: building the ledgermesh-gemma builder image ...` in `/home/soumalyasaha/.cache/plebench/ledgermesh-gemma/builder.log`, with `failed to connect to the docker API at unix:///var/run/docker.sock`. Measured from the WSL distro: no `docker.sock` exists at `/var/run/docker.sock`, `/run/docker.sock`, or `/mnt/wsl/docker.sock`; `wsl -l -v` shows only Ubuntu and docker-desktop (both stopped) and no distro exposes the socket. Docker Desktop process is running on Windows, but its WSL integration socket is not present, so `docker compose` from WSL cannot reach the daemon.
+
+Consequence: Phase 3 is blocked; driver state has 0/29 tasks done, 0 infra_failed; no task snapshots, no Phase 3 table, no Phase 4 A/Bs (they need Phase 3 data). Restore the Docker socket (e.g. re-enable Docker Desktop WSL integration for the distro) and relaunch the Phase 3 driver; it resumes from state.json (tasks pending are relaunched, max 5 launches).
