@@ -1,0 +1,16 @@
+{
+ "entities": 120,
+ "constraints": 60,
+ "steps": 40,
+ "repeats": 5,
+ "report_mismatches": 0,
+ "full_wall_sec": 10.5113,
+ "cached_wall_sec": 4.9732,
+ "wall_time_cut_pct": 52.69,
+ "groups_total": 24000,
+ "groups_recomputed": 800,
+ "group_recompute_cut_pct": 96.67,
+ "constraint_rows_total": 12000,
+ "constraint_rows_recomputed": 430,
+ "constraint_recompute_cut_pct": 96.42
+}

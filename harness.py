@@ -104,6 +104,23 @@ LM_CAP_GRACE_FRAC = float(os.environ.get("LM_CAP_GRACE_FRAC", "0.20"))
 # read returns a short note instead of resending content already in context.
 LM_READ_DEDUP = os.environ.get("LM_READ_DEDUP", "1") not in (
     "0", "off", "false", "")
+# Phase 4 architecture-layer flags: all default OFF, each A/B measured.
+# LM_DIRTY_VERIFY: reuse cached identity-group/register-row results when
+#   their inputs did not change (dirty-bit incremental verification).
+# LM_MARGIN_REPAIR: append a cheapest-first defect repair plan to the
+#   verify_ledger report (advisory only; the done-gate is unchanged).
+# LM_PEER_RATING: append a read-only peer rating score + defects to the
+#   verify_ledger report (advisory only; never edits files or decides done).
+# LM_WORK_IR: pass the payload through the minimal typed WorkIR view
+#   before verification (semantics-preserving roundtrip).
+LM_DIRTY_VERIFY = os.environ.get("LM_DIRTY_VERIFY", "0") not in (
+    "0", "off", "false", "")
+LM_MARGIN_REPAIR = os.environ.get("LM_MARGIN_REPAIR", "0") not in (
+    "0", "off", "false", "")
+LM_PEER_RATING = os.environ.get("LM_PEER_RATING", "0") not in (
+    "0", "off", "false", "")
+LM_WORK_IR = os.environ.get("LM_WORK_IR", "0") not in (
+    "0", "off", "false", "")
 # How endpoints word an error saying the conversation no longer fits (xAI's:
 # "maximum prompt length is N but the request contains M tokens"). OpenAI's
 # error for too many tools ("'tools': array too long") does not match.
@@ -1196,6 +1213,13 @@ class Agent:
     self._gate_on = os.environ.get("LEDGERMESH_DONE_GATE", "hard") != "off"
     self._force_verify = False
     self._force_write = False
+    # Phase 4 (default OFF): dirty-bit verification cache + the set of
+    # files written since the last verify_ledger call (dirty mentions are
+    # recomputed even if the ledger payload repeats the same text).
+    self._verify_cache = (
+        lm_verifiers.VerificationCache() if LM_DIRTY_VERIFY else None
+    )
+    self._changed_files: set[str] = set()
 
   async def run(self) -> str:
     """Runs the agent tool-calling loop until the task is complete.
@@ -2495,7 +2519,26 @@ class Agent:
       )
     self._ledger_called = True
     try:
-      report = lm_verifiers.verify_ledger(payload)
+      if LM_WORK_IR:
+        from ledgermesh.workir import WorkIR
+        payload = WorkIR.from_payload(payload).to_payload()
+      if self._verify_cache is not None:
+        changed = self._changed_files
+        dirty = {
+            str(m.get("id"))
+            for m in (payload.get("mentions") or [])
+            if isinstance(m, dict)
+            and changed
+            and str(m.get("file", "")) in changed
+        }
+        report = lm_verifiers.verify_ledger(
+            payload, cache=self._verify_cache, dirty=dirty or None
+        )
+        self._changed_files.clear()
+        stats = report.get("cache_stats")
+      else:
+        report = lm_verifiers.verify_ledger(payload)
+        stats = None
     except (KeyError, TypeError, ValueError) as exc:
       return (
           f"error: invalid ledger ({type(exc).__name__}: {exc}); fix the"
@@ -2513,6 +2556,18 @@ class Agent:
             "formula_findings", "results", "summary",
         )
     }
+    if stats is not None:
+      # Deterministic, advisory: read-only peer rating and cheapest-first
+      # repair plan for prioritisation; neither alters gate_allows_finish.
+      shown["cache_stats"] = stats
+    if LM_PEER_RATING:
+      from ledgermesh.rating import rate_deliverable
+      shown["peer_rating"] = rate_deliverable(payload, report)
+    if LM_MARGIN_REPAIR:
+      from ledgermesh.repair import rank_repairs, repair_plan_text
+      plan = rank_repairs(payload, report)
+      shown["repair_plan"] = plan
+      shown["repair_plan_text"] = repair_plan_text(plan)
     return clip(json.dumps(shown, indent=1))
 
   async def run_tool(self, name: str, args: dict[str, Any]) -> str:
@@ -2668,10 +2723,11 @@ class Agent:
           "error:"
       ):
         self._writes += 1  # cost-governor early-deliverable checkpoint
-        if self._deliverable_path and self.path(
-            str(args.get("path", "") or "")
-        ) == self._deliverable_path:
+        changed_path = self.path(str(args.get("path", "") or ""))
+        if self._deliverable_path and changed_path == self._deliverable_path:
           self._deliverable_written = True
+        if self._verify_cache is not None:
+          self._changed_files.add(changed_path)
       if name == "read_file":
         self._read_attempts += 1
         if result.startswith("error:"):

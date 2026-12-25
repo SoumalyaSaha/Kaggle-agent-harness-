@@ -1,0 +1,1160 @@
+{
+ "salt": 20261225,
+ "base_ok": true,
+ "faults": 60,
+ "faults_detected": 55,
+ "recall": 0.9167,
+ "clean_cases": 40,
+ "clean_flagged": 0,
+ "false_positive_rate": 0.0,
+ "precision": 1.0,
+ "previous_recall": "6/7 = 0.8571",
+ "recall_by_family": {
+  "cross_file_mismatch": {
+   "n": 6,
+   "detected": 6
+  },
+  "formula_hardcoded": {
+   "n": 5,
+   "detected": 5
+  },
+  "sign_flip": {
+   "n": 6,
+   "detected": 6
+  },
+  "unit_swap_dimension": {
+   "n": 3,
+   "detected": 3
+  },
+  "duplicate_locator": {
+   "n": 3,
+   "detected": 3
+  },
+  "duplicate_cross_group": {
+   "n": 5,
+   "detected": 0
+  },
+  "missing_entity": {
+   "n": 6,
+   "detected": 6
+  },
+  "formula_bad": {
+   "n": 7,
+   "detected": 7
+  },
+  "unit_swap_scale": {
+   "n": 4,
+   "detected": 4
+  },
+  "stale_revision": {
+   "n": 4,
+   "detected": 4
+  },
+  "formula_unresolved_ref": {
+   "n": 2,
+   "detected": 2
+  },
+  "unknown_mention_unit": {
+   "n": 3,
+   "detected": 3
+  },
+  "bad_threshold_unit": {
+   "n": 1,
+   "detected": 1
+  },
+  "constraint_violation": {
+   "n": 5,
+   "detected": 5
+  }
+ },
+ "clean_by_family": {
+  "base": {
+   "n": 6,
+   "flagged": 0
+  },
+  "rounding_within_tol": {
+   "n": 3,
+   "flagged": 0
+  },
+  "extra_agreeing_mention": {
+   "n": 6,
+   "flagged": 0
+  },
+  "waived_violation": {
+   "n": 8,
+   "flagged": 0
+  },
+  "reordered": {
+   "n": 9,
+   "flagged": 0
+  },
+  "soft_violation": {
+   "n": 8,
+   "flagged": 0
+  }
+ },
+ "missed": [
+  {
+   "n": 7,
+   "family": "duplicate_cross_group",
+   "desc": "tray_width/m0_1: file+locator copied from equipment_mass/m7_1 (duplicate across groups)",
+   "detected": false,
+   "codes": [],
+   "failed": [],
+   "blockers": 0
+  },
+  {
+   "n": 8,
+   "family": "duplicate_cross_group",
+   "desc": "span/m1_2: file+locator copied from floor_area/m9_0 (duplicate across groups)",
+   "detected": false,
+   "codes": [],
+   "failed": [],
+   "blockers": 0
+  },
+  {
+   "n": 22,
+   "family": "duplicate_cross_group",
+   "desc": "floor_area/m9_0: file+locator copied from anchor_load/m2_1 (duplicate across groups)",
+   "detected": false,
+   "codes": [],
+   "failed": [],
+   "blockers": 0
+  },
+  {
+   "n": 46,
+   "family": "duplicate_cross_group",
+   "desc": "chw_flow/m5_0: file+locator copied from min_tension/ms_0 (duplicate across groups)",
+   "detected": false,
+   "codes": [],
+   "failed": [],
+   "blockers": 0
+  },
+  {
+   "n": 57,
+   "family": "duplicate_cross_group",
+   "desc": "cycle_time/m6_2: file+locator copied from equipment_mass/m7_0 (duplicate across groups)",
+   "detected": false,
+   "codes": [],
+   "failed": [],
+   "blockers": 0
+  }
+ ],
+ "false_positives": [],
+ "fault_rows": [
+  {
+   "n": 1,
+   "family": "cross_file_mismatch",
+   "desc": "cycle_time/m6_1 (calcs/calc.md): value set to 0.8x drawings/plan.pdf value",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [
+    "c6"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 2,
+   "family": "formula_hardcoded",
+   "desc": "cell B1: formula replaced by value 42",
+   "detected": true,
+   "codes": [
+    "HARDCODED_VALUE"
+   ],
+   "failed": [],
+   "blockers": 1
+  },
+  {
+   "n": 3,
+   "family": "sign_flip",
+   "desc": "min_tension/ms_0: sign flipped negative",
+   "detected": true,
+   "codes": [],
+   "failed": [
+    "cs0"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 4,
+   "family": "unit_swap_dimension",
+   "desc": "design_pressure/m4_2: unit -> in (dimension swap)",
+   "detected": true,
+   "codes": [
+    "DIMENSION_MISMATCH"
+   ],
+   "failed": [
+    "c4"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 5,
+   "family": "duplicate_locator",
+   "desc": "brace_force/m3_1: file+locator -> vendor/data.csv:P32 (duplicate inside group)",
+   "detected": true,
+   "codes": [
+    "DUPLICATE"
+   ],
+   "failed": [],
+   "blockers": 0
+  },
+  {
+   "n": 6,
+   "family": "sign_flip",
+   "desc": "tray_width/m0_2: sign flipped to -0.6",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [
+    "c0"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 7,
+   "family": "duplicate_cross_group",
+   "desc": "tray_width/m0_1: file+locator copied from equipment_mass/m7_1 (duplicate across groups)",
+   "detected": false,
+   "codes": [],
+   "failed": [],
+   "blockers": 0
+  },
+  {
+   "n": 8,
+   "family": "duplicate_cross_group",
+   "desc": "span/m1_2: file+locator copied from floor_area/m9_0 (duplicate across groups)",
+   "detected": false,
+   "codes": [],
+   "failed": [],
+   "blockers": 0
+  },
+  {
+   "n": 9,
+   "family": "missing_entity",
+   "desc": "constraint cs0: entity -> phantom_entity",
+   "detected": true,
+   "codes": [],
+   "failed": [
+    "cs0"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 10,
+   "family": "formula_hardcoded",
+   "desc": "cell B1: formula replaced by value 42",
+   "detected": true,
+   "codes": [
+    "HARDCODED_VALUE"
+   ],
+   "failed": [],
+   "blockers": 1
+  },
+  {
+   "n": 11,
+   "family": "formula_bad",
+   "desc": "cell B1: malformed formula '=SUM(A1:A2'",
+   "detected": true,
+   "codes": [
+    "BAD_FORMULA"
+   ],
+   "failed": [],
+   "blockers": 1
+  },
+  {
+   "n": 12,
+   "family": "unit_swap_scale",
+   "desc": "equipment_mass/m7_1: unit -> t (same dimension, value kept)",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [
+    "c7"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 13,
+   "family": "missing_entity",
+   "desc": "constraint c9: entity -> phantom_entity",
+   "detected": true,
+   "codes": [],
+   "failed": [
+    "c9"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 14,
+   "family": "formula_hardcoded",
+   "desc": "cell B2: formula replaced by value 42",
+   "detected": true,
+   "codes": [
+    "HARDCODED_VALUE"
+   ],
+   "failed": [],
+   "blockers": 1
+  },
+  {
+   "n": 15,
+   "family": "cross_file_mismatch",
+   "desc": "cycle_time/m6_2 (vendor/data.csv): value set to 1.25x drawings/plan.pdf value",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [
+    "c6"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 16,
+   "family": "formula_bad",
+   "desc": "cell B1: malformed formula '=SUM(A1:A2'",
+   "detected": true,
+   "codes": [
+    "BAD_FORMULA"
+   ],
+   "failed": [],
+   "blockers": 1
+  },
+  {
+   "n": 17,
+   "family": "duplicate_locator",
+   "desc": "equipment_mass/m7_1: file+locator -> vendor/data.csv:P72 (duplicate inside group)",
+   "detected": true,
+   "codes": [
+    "DUPLICATE"
+   ],
+   "failed": [],
+   "blockers": 0
+  },
+  {
+   "n": 18,
+   "family": "cross_file_mismatch",
+   "desc": "span/m1_2 (vendor/data.csv): value set to 0.9x drawings/plan.pdf value",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [],
+   "blockers": 0
+  },
+  {
+   "n": 19,
+   "family": "missing_entity",
+   "desc": "constraint c6: entity -> phantom_entity",
+   "detected": true,
+   "codes": [],
+   "failed": [
+    "c6"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 20,
+   "family": "stale_revision",
+   "desc": "design_pressure/m4_0: value x0.55 (stale revision)",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [
+    "c4"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 21,
+   "family": "formula_unresolved_ref",
+   "desc": "cell B1: references missing Z99 on complete sheet",
+   "detected": true,
+   "codes": [
+    "UNRESOLVED_REF"
+   ],
+   "failed": [],
+   "blockers": 1
+  },
+  {
+   "n": 22,
+   "family": "duplicate_cross_group",
+   "desc": "floor_area/m9_0: file+locator copied from anchor_load/m2_1 (duplicate across groups)",
+   "detected": false,
+   "codes": [],
+   "failed": [],
+   "blockers": 0
+  },
+  {
+   "n": 23,
+   "family": "formula_unresolved_ref",
+   "desc": "cell B1: references missing Z99 on complete sheet",
+   "detected": true,
+   "codes": [
+    "UNRESOLVED_REF"
+   ],
+   "failed": [],
+   "blockers": 1
+  },
+  {
+   "n": 24,
+   "family": "sign_flip",
+   "desc": "cycle_time/m6_0: sign flipped to -7200.0",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [
+    "c6"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 25,
+   "family": "unknown_mention_unit",
+   "desc": "anchor_load/m2_0: unit -> furlong (unknown)",
+   "detected": true,
+   "codes": [
+    "UNKNOWN_UNIT"
+   ],
+   "failed": [
+    "c2"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 26,
+   "family": "sign_flip",
+   "desc": "span/m1_2: sign flipped to -2.4",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [],
+   "blockers": 0
+  },
+  {
+   "n": 27,
+   "family": "unit_swap_scale",
+   "desc": "span/m1_2: unit -> ft (same dimension, value kept)",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [],
+   "blockers": 0
+  },
+  {
+   "n": 28,
+   "family": "unit_swap_dimension",
+   "desc": "equipment_mass/m7_1: unit -> MN (dimension swap)",
+   "detected": true,
+   "codes": [
+    "DIMENSION_MISMATCH"
+   ],
+   "failed": [
+    "c7"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 29,
+   "family": "sign_flip",
+   "desc": "chw_flow/m5_2: sign flipped to -0.025",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [
+    "c5"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 30,
+   "family": "formula_bad",
+   "desc": "cell B1: malformed formula '=SUM(A1:A2'",
+   "detected": true,
+   "codes": [
+    "BAD_FORMULA"
+   ],
+   "failed": [],
+   "blockers": 1
+  },
+  {
+   "n": 31,
+   "family": "missing_entity",
+   "desc": "constraint c2: entity -> phantom_entity",
+   "detected": true,
+   "codes": [],
+   "failed": [
+    "c2"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 32,
+   "family": "stale_revision",
+   "desc": "tray_width/m0_1: value x1.35 (stale revision)",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [
+    "c0"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 33,
+   "family": "formula_bad",
+   "desc": "cell B2: malformed formula '=SUM(A1:A2'",
+   "detected": true,
+   "codes": [
+    "BAD_FORMULA"
+   ],
+   "failed": [],
+   "blockers": 1
+  },
+  {
+   "n": 34,
+   "family": "missing_entity",
+   "desc": "constraint c0: entity -> phantom_entity",
+   "detected": true,
+   "codes": [],
+   "failed": [
+    "c0"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 35,
+   "family": "missing_entity",
+   "desc": "constraint c5: entity -> phantom_entity",
+   "detected": true,
+   "codes": [],
+   "failed": [
+    "c5"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 36,
+   "family": "unknown_mention_unit",
+   "desc": "cycle_time/m6_0: unit -> furlong (unknown)",
+   "detected": true,
+   "codes": [
+    "UNKNOWN_UNIT"
+   ],
+   "failed": [
+    "c6"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 37,
+   "family": "unit_swap_scale",
+   "desc": "shaft_power/m8_2: unit -> W (same dimension, value kept)",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [
+    "c8"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 38,
+   "family": "cross_file_mismatch",
+   "desc": "tray_width/m0_2 (vendor/data.csv): value set to 1.25x calcs/calc.md value",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [
+    "c0"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 39,
+   "family": "formula_hardcoded",
+   "desc": "cell B1: formula replaced by value 42",
+   "detected": true,
+   "codes": [
+    "HARDCODED_VALUE"
+   ],
+   "failed": [],
+   "blockers": 1
+  },
+  {
+   "n": 40,
+   "family": "unknown_mention_unit",
+   "desc": "span/m1_2: unit -> furlong (unknown)",
+   "detected": true,
+   "codes": [
+    "UNKNOWN_UNIT"
+   ],
+   "failed": [],
+   "blockers": 0
+  },
+  {
+   "n": 41,
+   "family": "bad_threshold_unit",
+   "desc": "constraint c3: threshold_unit -> furlong",
+   "detected": true,
+   "codes": [],
+   "failed": [
+    "c3"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 42,
+   "family": "constraint_violation",
+   "desc": "constraint c4: all design_pressure mentions moved to violate <= 500.0 kPa",
+   "detected": true,
+   "codes": [],
+   "failed": [
+    "c4"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 43,
+   "family": "constraint_violation",
+   "desc": "constraint c2: all anchor_load mentions moved to violate <= 20.0 kN",
+   "detected": true,
+   "codes": [],
+   "failed": [
+    "c2"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 44,
+   "family": "constraint_violation",
+   "desc": "constraint c6: all cycle_time mentions moved to violate <= 3.0 h",
+   "detected": true,
+   "codes": [],
+   "failed": [
+    "c6"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 45,
+   "family": "unit_swap_scale",
+   "desc": "cycle_time/m6_2: unit -> min (same dimension, value kept)",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [
+    "c6"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 46,
+   "family": "duplicate_cross_group",
+   "desc": "chw_flow/m5_0: file+locator copied from min_tension/ms_0 (duplicate across groups)",
+   "detected": false,
+   "codes": [],
+   "failed": [],
+   "blockers": 0
+  },
+  {
+   "n": 47,
+   "family": "stale_revision",
+   "desc": "tray_width/m0_1: value x1.35 (stale revision)",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [
+    "c0"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 48,
+   "family": "formula_bad",
+   "desc": "cell B1: malformed formula '=SUM(A1:A2'",
+   "detected": true,
+   "codes": [
+    "BAD_FORMULA"
+   ],
+   "failed": [],
+   "blockers": 1
+  },
+  {
+   "n": 49,
+   "family": "stale_revision",
+   "desc": "cycle_time/m6_0: value x0.7 (stale revision)",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [
+    "c6"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 50,
+   "family": "duplicate_locator",
+   "desc": "anchor_load/m2_0: file+locator -> vendor/data.csv:P22 (duplicate inside group)",
+   "detected": true,
+   "codes": [
+    "DUPLICATE"
+   ],
+   "failed": [],
+   "blockers": 0
+  },
+  {
+   "n": 51,
+   "family": "cross_file_mismatch",
+   "desc": "cycle_time/m6_0 (drawings/plan.pdf): value set to 1.1x calcs/calc.md value",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [
+    "c6"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 52,
+   "family": "sign_flip",
+   "desc": "equipment_mass/m7_2: sign flipped to -2.5",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [
+    "c7"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 53,
+   "family": "constraint_violation",
+   "desc": "constraint cs0: all min_tension mentions moved to violate >= 1000.0 N",
+   "detected": true,
+   "codes": [],
+   "failed": [
+    "cs0"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 54,
+   "family": "unit_swap_dimension",
+   "desc": "equipment_mass/m7_0: unit -> MW (dimension swap)",
+   "detected": true,
+   "codes": [
+    "DIMENSION_MISMATCH"
+   ],
+   "failed": [
+    "c7"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 55,
+   "family": "formula_hardcoded",
+   "desc": "cell B2: formula replaced by value 42",
+   "detected": true,
+   "codes": [
+    "HARDCODED_VALUE"
+   ],
+   "failed": [],
+   "blockers": 1
+  },
+  {
+   "n": 56,
+   "family": "formula_bad",
+   "desc": "cell B2: malformed formula '=SUM(A1:A2'",
+   "detected": true,
+   "codes": [
+    "BAD_FORMULA"
+   ],
+   "failed": [],
+   "blockers": 1
+  },
+  {
+   "n": 57,
+   "family": "duplicate_cross_group",
+   "desc": "cycle_time/m6_2: file+locator copied from equipment_mass/m7_0 (duplicate across groups)",
+   "detected": false,
+   "codes": [],
+   "failed": [],
+   "blockers": 0
+  },
+  {
+   "n": 58,
+   "family": "cross_file_mismatch",
+   "desc": "cycle_time/m6_0 (drawings/plan.pdf): value set to 0.9x calcs/calc.md value",
+   "detected": true,
+   "codes": [
+    "VALUE_MISMATCH"
+   ],
+   "failed": [
+    "c6"
+   ],
+   "blockers": 1
+  },
+  {
+   "n": 59,
+   "family": "formula_bad",
+   "desc": "cell B2: malformed formula '=SUM(A1:A2'",
+   "detected": true,
+   "codes": [
+    "BAD_FORMULA"
+   ],
+   "failed": [],
+   "blockers": 1
+  },
+  {
+   "n": 60,
+   "family": "constraint_violation",
+   "desc": "constraint c7: all equipment_mass mentions moved to violate <= 5.0 t",
+   "detected": true,
+   "codes": [],
+   "failed": [
+    "c7"
+   ],
+   "blockers": 1
+  }
+ ],
+ "clean_rows": [
+  {
+   "n": 1,
+   "family": "base",
+   "desc": "clean base",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 2,
+   "family": "rounding_within_tol",
+   "desc": "rounding within tolerance",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 3,
+   "family": "extra_agreeing_mention",
+   "desc": "extra agreeing mention for cycle_time in min",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 4,
+   "family": "waived_violation",
+   "desc": "violation of c9 covered by a recorded waiver",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 5,
+   "family": "reordered",
+   "desc": "mentions and constraints reordered",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 6,
+   "family": "soft_violation",
+   "desc": "soft constraint on tray_width unsatisfied",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 7,
+   "family": "soft_violation",
+   "desc": "soft constraint on tray_width unsatisfied",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 8,
+   "family": "rounding_within_tol",
+   "desc": "rounding within tolerance",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 9,
+   "family": "reordered",
+   "desc": "mentions and constraints reordered",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 10,
+   "family": "extra_agreeing_mention",
+   "desc": "extra agreeing mention for equipment_mass in lb",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 11,
+   "family": "base",
+   "desc": "clean base",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 12,
+   "family": "reordered",
+   "desc": "mentions and constraints reordered",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 13,
+   "family": "waived_violation",
+   "desc": "violation of c4 covered by a recorded waiver",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 14,
+   "family": "reordered",
+   "desc": "mentions and constraints reordered",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 15,
+   "family": "soft_violation",
+   "desc": "soft constraint on anchor_load unsatisfied",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 16,
+   "family": "base",
+   "desc": "clean base",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 17,
+   "family": "waived_violation",
+   "desc": "violation of c6 covered by a recorded waiver",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 18,
+   "family": "soft_violation",
+   "desc": "soft constraint on shaft_power unsatisfied",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 19,
+   "family": "reordered",
+   "desc": "mentions and constraints reordered",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 20,
+   "family": "soft_violation",
+   "desc": "soft constraint on anchor_load unsatisfied",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 21,
+   "family": "extra_agreeing_mention",
+   "desc": "extra agreeing mention for brace_force in kN",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 22,
+   "family": "extra_agreeing_mention",
+   "desc": "extra agreeing mention for anchor_load in lbf",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 23,
+   "family": "extra_agreeing_mention",
+   "desc": "extra agreeing mention for shaft_power in MW",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 24,
+   "family": "reordered",
+   "desc": "mentions and constraints reordered",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 25,
+   "family": "reordered",
+   "desc": "mentions and constraints reordered",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 26,
+   "family": "soft_violation",
+   "desc": "soft constraint on design_pressure unsatisfied",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 27,
+   "family": "extra_agreeing_mention",
+   "desc": "extra agreeing mention for cycle_time in s",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 28,
+   "family": "reordered",
+   "desc": "mentions and constraints reordered",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 29,
+   "family": "waived_violation",
+   "desc": "violation of c5 covered by a recorded waiver",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 30,
+   "family": "base",
+   "desc": "clean base",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 31,
+   "family": "soft_violation",
+   "desc": "soft constraint on shaft_power unsatisfied",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 32,
+   "family": "soft_violation",
+   "desc": "soft constraint on shaft_power unsatisfied",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 33,
+   "family": "waived_violation",
+   "desc": "violation of c3 covered by a recorded waiver",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 34,
+   "family": "waived_violation",
+   "desc": "violation of c3 covered by a recorded waiver",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 35,
+   "family": "waived_violation",
+   "desc": "violation of c4 covered by a recorded waiver",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 36,
+   "family": "base",
+   "desc": "clean base",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 37,
+   "family": "waived_violation",
+   "desc": "violation of c2 covered by a recorded waiver",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 38,
+   "family": "rounding_within_tol",
+   "desc": "rounding within tolerance",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 39,
+   "family": "reordered",
+   "desc": "mentions and constraints reordered",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  },
+  {
+   "n": 40,
+   "family": "base",
+   "desc": "clean base",
+   "flagged": false,
+   "codes": [],
+   "blockers": 0
+  }
+ ]
+}

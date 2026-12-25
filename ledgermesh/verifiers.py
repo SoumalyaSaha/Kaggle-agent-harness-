@@ -146,16 +146,23 @@ def build_from_payload(payload: dict) -> tuple[IdentityGraph, Register]:
 
 
 def verify_ledger(payload: dict,
-                  rel_tol: float | None = None) -> dict:
+                  rel_tol: float | None = None,
+                  cache: "VerificationCache | None" = None,
+                  dirty: set[str] | None = None) -> dict:
     """Runs identity checks, constraint evaluation and the done-gate.
 
     Optionally audits spreadsheet cells (`cells` + `complete_sheets` in
-    the payload; see ledgermesh.formulas).
+    the payload; see ledgermesh.formulas). When `cache` is given (dirty-bit
+    incremental re-verification, default OFF in the harness), identity
+    groups and register rows whose inputs did not change are reused from
+    the cache instead of recomputed; `dirty` names mention ids whose
+    groups must be recomputed regardless.
 
     Returns a JSON-serializable report: ``ok`` (gate allows finishing and
     no identity or formula findings), ``findings``,
     ``formula_findings``, per-constraint ``results``, register
     ``summary`` and ``blockers`` (gate blockers plus formula findings).
+    With `cache`, also ``cache_stats`` (groups/constraints recomputed).
     """
     if rel_tol is not None:
         tol = float(rel_tol)
@@ -164,8 +171,20 @@ def verify_ledger(payload: dict,
     else:
         tol = DEFAULT_REL_TOL
     graph, register = build_from_payload(payload)
-    findings = graph.findings(tol)  # identity + unit checks
-    results = evaluate_register(register, graph, tol)
+    cache_stats = None
+    if cache is None:
+        findings = graph.findings(tol)  # identity + unit checks
+        results = evaluate_register(register, graph, tol)
+    else:
+        findings, gstats = cache.verify(graph, tol, dirty)
+        results, cstats = cache.evaluate_rows(
+            register, graph, tol, dirty)
+        cache_stats = {
+            "groups": gstats["groups"],
+            "groups_recomputed": gstats["recomputed"],
+            "constraints": cstats["constraints"],
+            "constraints_recomputed": cstats["recomputed"],
+        }
     gate = register.done_gate()
     cells = [
         CellEntry(
@@ -205,24 +224,33 @@ def verify_ledger(payload: dict,
         from .assurance import build_assurance_card
 
         report["assurance_card"] = build_assurance_card(payload, report)
+    if cache_stats is not None:
+        report["cache_stats"] = cache_stats
     return report
 
 
 class VerificationCache:
-    """Dirty-bit incremental verification over identity groups.
+    """Dirty-bit incremental verification over identity groups and rows.
 
-    Each group's finding is cached under a signature of its mentions'
-    (id, value, unit). Re-verifying reuses cached findings for unchanged
-    groups; only groups whose signature changed (or that intersect the
-    caller's dirty set) are recomputed.
+    Each identity group's finding is cached under a signature of its
+    mentions' (id, value, unit, file, locator) plus the tolerance; each
+    machine-checkable register row is cached under its own fields, its
+    entity group's signature, and its waiver state. Re-verifying reuses
+    cached results for unchanged inputs; only groups/rows whose inputs
+    changed (or that intersect the caller's dirty mention ids) are
+    recomputed. Files and locators are part of the group signature because
+    duplicate-locator findings depend on them.
     """
 
     def __init__(self) -> None:
         self._cache: dict[tuple, list[Finding]] = {}
+        self._row_cache: dict[tuple, tuple[dict, dict]] = {}
 
     @staticmethod
     def _signature(group: list[Mention]) -> tuple:
-        return tuple(sorted((m.id, m.value, m.unit) for m in group))
+        return tuple(sorted(
+            (m.id, m.value, m.unit, m.file, m.locator) for m in group
+        ))
 
     def verify(self, graph: IdentityGraph, rel_tol: float = DEFAULT_REL_TOL,
                dirty: set[str] | None = None) -> tuple[list[Finding], dict]:
@@ -233,11 +261,71 @@ class VerificationCache:
         groups = list(graph.groups().values())
         for group in groups:
             sig = self._signature(group)
-            hit = self._cache.get(sig)
+            key = (rel_tol, sig)
+            hit = self._cache.get(key)
             touched = any(m.id in dirty for m in group)
             if hit is None or touched:
                 hit = graph.group_findings(group, rel_tol)
-                self._cache[sig] = hit
+                self._cache[key] = hit
                 recomputed += 1
             findings.extend(hit)
         return findings, {"groups": len(groups), "recomputed": recomputed}
+
+    def evaluate_rows(self, register: Register, graph: IdentityGraph,
+                      rel_tol: float = DEFAULT_REL_TOL,
+                      dirty: set[str] | None = None
+                      ) -> tuple[list[dict], dict]:
+        """Incrementally evaluates machine-checkable register rows.
+
+        Returns (results, stats) with stats {constraints, recomputed}.
+        Results and post-evaluation row states are reused from the cache
+        when the row fields, waiver state and its entity group signature
+        are unchanged and no mention in the group is dirty.
+        """
+        dirty = dirty or set()
+        results: list[dict] = []
+        recomputed = 0
+        total = 0
+        for row in register.constraints():
+            if not (row.entity and row.op and row.threshold is not None):
+                continue
+            total += 1
+            group = graph.entity_group(row.entity)
+            gsig = self._signature(group)
+            key = (
+                rel_tol, row.id, row.kind, row.description, row.entity,
+                row.op, row.threshold, row.threshold_unit,
+                row.status == "WAIVED", gsig,
+            )
+            touched = any(m.id in dirty for m in group)
+            hit = None if touched else self._row_cache.get(key)
+            if hit is None:
+                # Evaluate this single row with the exact legacy semantics
+                # (waiver handling included) on a one-row temporary register.
+                tmp = Register()
+                tmp.add(type(row)(
+                    id=row.id, kind=row.kind, description=row.description,
+                    entity=row.entity, op=row.op, threshold=row.threshold,
+                    threshold_unit=row.threshold_unit,
+                    status=row.status,
+                    waiver_reason=row.waiver_reason,
+                ))
+                res = evaluate_register(tmp, graph, rel_tol)
+                state_row = tmp.get(row.id)
+                result = dict(res[0])
+                state = {
+                    "status": state_row.status,
+                    "evidence": state_row.evidence,
+                    "waiver_reason": state_row.waiver_reason,
+                }
+                self._row_cache[key] = (result, state)
+                recomputed += 1
+            else:
+                result, state = hit
+            # Apply the (cached or fresh) post-evaluation state to the row
+            # the caller's register holds.
+            row.status = state["status"]
+            row.evidence = state["evidence"]
+            row.waiver_reason = state["waiver_reason"]
+            results.append(dict(result))
+        return results, {"constraints": total, "recomputed": recomputed}
