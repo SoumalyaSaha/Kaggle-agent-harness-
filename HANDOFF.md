@@ -809,3 +809,13 @@ The 29-task Phase 3 driver (`phase3_driver.py`, local only) was relaunched after
 The eval then failed before any task started: `Docker failed: building the ledgermesh-gemma builder image ...` in `/home/soumalyasaha/.cache/plebench/ledgermesh-gemma/builder.log`, with `failed to connect to the docker API at unix:///var/run/docker.sock`. Measured from the WSL distro: no `docker.sock` exists at `/var/run/docker.sock`, `/run/docker.sock`, or `/mnt/wsl/docker.sock`; `wsl -l -v` shows only Ubuntu and docker-desktop (both stopped) and no distro exposes the socket. Docker Desktop process is running on Windows, but its WSL integration socket is not present, so `docker compose` from WSL cannot reach the daemon.
 
 Consequence: Phase 3 is blocked; driver state has 0/29 tasks done, 0 infra_failed; no task snapshots, no Phase 3 table, no Phase 4 A/Bs (they need Phase 3 data). Restore the Docker socket (e.g. re-enable Docker Desktop WSL integration for the distro) and relaunch the Phase 3 driver; it resumes from state.json (tasks pending are relaunched, max 5 launches).
+
+## Phase 3 retry after Docker restore (2026-12-25)
+
+Measured after the Docker socket returned:
+- `docker version` (WSL): Client Docker CLI 29.8.0; Server Docker Desktop 4.91.0 (Engine 29.8.0).
+- `/var/run/docker.sock` exists.
+- The kit builder image tag computed from `kit/builder/Dockerfile` (+ platform env) is `plebench-builder:5f1332de50594db5`; `docker image inspect` shows it exists.
+- The Phase 3 eval (run `ledgermesh-gemma-20261225-141143`) still fails before any task: `Docker failed: building the ledgermesh-gamma builder image; see /home/soumalyasaha/.cache/plebench/ledgermesh-gamma/builder.log`.
+- `builder.log` has no new entries after 14:01 (last entries: connection errors from 10:07 and 14:01).
+- Driver state after relaunch: 0/29 done, 0 infra_failed; launches reset to 0 then 1; the driver is waiting on the failing launch.
