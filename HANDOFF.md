@@ -759,3 +759,23 @@ Run mean **0.188** over 5 tasks; 5 of 5 left usable artifacts.
 | **fire-test-validation-memo** | **0.942308** | 110 | 258,616/2,106 | exec 43, read 2, write 3 | 3 | E119_Companion_Run.xlsx 115 B (rubric judge) |
 
 Notes: 4 tasks stopped at the 250k input cap (exact 250,501 on frame); fire-test is rubric-judged and scored 0.942308 by the Gemma judge through the tunnel. The repeated `ls` calls are the weak model's explore loop; the governor/efficiency work continues.
+
+## Gemma 2xT4 kernel v23: full gates + external tunnel proof (2026-12-25)
+
+After C: was freed (61 GB free) and WSL/Docker recovered, pushed `jdcguy/ledgermesh-gemma-2xt4` as **kernel version 23** (same notebook as v18; earlier v20 stayed queued then was cancelled from the web UI).
+
+Measured (kernel log, v23):
+- 2xT4 visible: `GPU 0: Tesla T4 15.6 GB`, `GPU 1: Tesla T4 15.6 GB`; model `gemma-4-26B-A4B.Q4_K_M.gguf` 16,795,999,232 B.
+- `cmake build: rc=0 in 2254s`; server flags `-m <gguf> -ngl 99 -c 32768 -b 512 --host 127.0.0.1 --port 8001 --parallel 1 --jinja`; tool shim 8000 -> upstream 8001.
+- `GPU mem used MiB: [9017, 8755]` -> **`GPU_RESIDENCY_OK total_used_MiB=17772`**.
+- **`LOCAL_INFERENCE_OK text='OK...' tokens=32 seconds=1.09 tok_per_sec=29.46`**.
+- **`TOOL_CALL_GATE status=200 time=1.32s tool_calls=[{"id": "call_1", "type": "function", "function": {"name": "calculator", "arguments": "{\"expr\": \"2+2\"}"}}] content=''`** (PASS).
+- `READY base_url=https://<tunnel>.trycloudflare.com/v1` (concrete host in kernel log only, not in repo); cloudflared registered `connIndex=0 ... location=ord06`; in-kernel tunnel self-check unavailable (`Name or service not known`), so external probe was run from this machine after DNS propagated (~40 s).
+
+Measured (external from this machine via tunnel):
+- `GET /v1/models` -> 200 (model listed).
+- tool probe -> 200 in 2.91 s, `finish=tool_calls`, `tool_calls=['calculator']`, content empty.
+- ~43 KB prompt -> 200 in 5.96 s, `finish=length`, `usage={'completion_tokens': 16, 'prompt_tokens': 10035, 'total_tokens': 10051, 'prompt_tokens_details': {'cached_tokens': 1}}`.
+- tunnel throughput: `completion_tokens=256 seconds=4.70 tok_per_sec=54.48`.
+
+Operational notes: Kaggle's `kernels_logs_stream` is SSE and drops with `ChunkedEncodingError: Response ended prematurely` during long builds; the watcher now reconnects and replays from start. `kaggle kernels_status` returns a typed object whose `str()` is JSON. Nothing blocked for this push; kernel v23 is RUNNING and serving dev runs.
