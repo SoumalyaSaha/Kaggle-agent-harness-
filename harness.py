@@ -39,6 +39,7 @@ for Claude, GLM, GPT-6 and DeepSeek-V4, `high` for other models), and
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import posixpath
@@ -90,6 +91,19 @@ LM_STOP_NO_WRITE_TURNS = int(os.environ.get("LM_STOP_NO_WRITE_TURNS", "16"))
 LM_VERIFY_BY_TURNS = int(os.environ.get("LM_VERIFY_BY_TURNS", "12"))
 LM_APPEND_ONLY_PREFIX = os.environ.get(
     "LM_APPEND_ONLY_PREFIX", "1") not in ("0", "off", "false", "")
+# Per-task token budget governor: by this fraction of LM_MAX_INPUT_TOKENS a
+# deliverable must exist (force write), and by the verify fraction
+# verify_ledger must have run (force verify).
+LM_WRITE_BUDGET_FRAC = float(os.environ.get("LM_WRITE_BUDGET_FRAC", "0.60"))
+LM_VERIFY_BUDGET_FRAC = float(os.environ.get("LM_VERIFY_BUDGET_FRAC", "0.80"))
+# Hard cap grace: if the cap is reached while the forced deliverable or
+# verify_ledger is still missing, allow forced turns up to this extra share
+# so a run does not die at the cap without a deliverable and a ledger call.
+LM_CAP_GRACE_FRAC = float(os.environ.get("LM_CAP_GRACE_FRAC", "0.20"))
+# Read-set hash dedup: a read_file whose bytes are unchanged since the last
+# read returns a short note instead of resending content already in context.
+LM_READ_DEDUP = os.environ.get("LM_READ_DEDUP", "1") not in (
+    "0", "off", "false", "")
 # How endpoints word an error saying the conversation no longer fits (xAI's:
 # "maximum prompt length is N but the request contains M tokens"). OpenAI's
 # error for too many tools ("'tools': array too long") does not match.
@@ -733,6 +747,133 @@ def chat_usage(usage: Any) -> Any:
   )
 
 
+def completion_usage(usage: Any) -> Any:
+  """Normalizes Chat Completions usage, keeping cached prefix tokens.
+
+  The shim path previously hardcoded cached_tokens=0, hiding llama-server's
+  prompt-cache reads (measured cache_n=1641 on a repeated prompt). Accepts
+  SDK objects or dicts and returns the same shape as `chat_usage`.
+
+  Args:
+    usage: Chat Completions usage object/dict, or None.
+
+  Returns:
+    SimpleNamespace(prompt_tokens, completion_tokens,
+    prompt_tokens_details.cached_tokens), or None.
+  """
+  if usage is None:
+    return None
+  if isinstance(usage, dict):
+    details = usage.get("prompt_tokens_details") or {}
+    cached = (
+        details.get("cached_tokens", 0)
+        if isinstance(details, dict)
+        else getattr(details, "cached_tokens", 0)
+    )
+    return types.SimpleNamespace(
+        prompt_tokens=int(usage.get("prompt_tokens") or 0),
+        completion_tokens=int(usage.get("completion_tokens") or 0),
+        prompt_tokens_details=types.SimpleNamespace(
+            cached_tokens=int(cached or 0)),
+    )
+  prompt = getattr(usage, "prompt_tokens", None)
+  if prompt is None:
+    return chat_usage(usage)
+  details = getattr(usage, "prompt_tokens_details", None)
+  if details is None:
+    # Some SDK builds keep undeclared fields in model_extra.
+    extra = getattr(usage, "model_extra", None) or {}
+    details = (extra.get("prompt_tokens_details")
+               if isinstance(extra, dict) else None)
+  if isinstance(details, dict):
+    cached = details.get("cached_tokens", 0)
+  else:
+    cached = getattr(details, "cached_tokens", 0) if details is not None else 0
+  return types.SimpleNamespace(
+      prompt_tokens=int(prompt or 0),
+      completion_tokens=int(getattr(usage, "completion_tokens", 0) or 0),
+      prompt_tokens_details=types.SimpleNamespace(
+          cached_tokens=int(cached or 0)),
+  )
+
+
+def deterministic_stub(
+    messages: list[dict[str, Any]], limit: int = 3200
+) -> str:
+  """Builds a deterministic, verbatim summary stub for compacted messages.
+
+  No model call: tool names/paths/commands, file sizes, and result lines with
+  paths, numbers, errors or decisions are copied verbatim (clipped) so the
+  model keeps the facts without resending the whole old context.
+
+  Args:
+    messages: Older conversation messages being compacted.
+    limit: Maximum stub characters.
+
+  Returns:
+    The stub text.
+  """
+  out = [
+      "[LedgerMesh deterministic compaction stub: earlier messages were "
+      "removed; the following facts are verbatim]"
+  ]
+  seen: set[str] = set()
+
+  def add(line: str) -> None:
+    line = line.strip()[:240]
+    if line and line not in seen and len(out) < 200:
+      seen.add(line)
+      out.append(line)
+
+  for m in messages:
+    role = m.get("role")
+    if role == "assistant":
+      text = visible(m.get("content") or "")
+      if text:
+        add("SAID " + text)
+      for c in m.get("tool_calls") or []:
+        fn = c.get("function") or {}
+        name = str(fn.get("name") or "")
+        raw = fn.get("arguments")
+        try:
+          args = json.loads(raw) if isinstance(raw, str) else (raw or {})
+        except (ValueError, TypeError):
+          args = {}
+        bits = []
+        if isinstance(args, dict):
+          for key in ("path", "command", "append"):
+            if key in args and args[key] is not None:
+              bits.append(f"{key}={args[key]}")
+          if name == "write_file" and isinstance(args.get("content"), str):
+            bits.append("bytes=" + str(len(args["content"].encode("utf-8"))))
+          if name == "verify_ledger":
+            bits.append("ledger=yes")
+        add("CALL " + name + (" " + " ".join(bits) if bits else ""))
+    elif role == "tool":
+      content = str(m.get("content") or "")
+      for line in content.splitlines():
+        line = line.strip()
+        if not line:
+          continue
+        if re.search(
+            r"(/[A-Za-z0-9_.\-/]+|[0-9]+(?:\.[0-9]+)?|error:|"
+            r"decision|decided|chosen|result|score|written|bytes)",
+            line, re.I,
+        ):
+          add("RESULT " + line)
+    elif role == "user":
+      content = str(m.get("content") or "")
+      if "deterministic compaction stub" in content:
+        continue
+      for line in content.splitlines():
+        line = line.strip()
+        if line and re.search(
+            r"(/[A-Za-z0-9_.\-/]+|[0-9]+(?:\.[0-9]+)?)", line
+        ):
+          add("USER " + line)
+  return clip("\n".join(out), limit)
+
+
 class MCPServer(taskbridge.MCPClient):
   """Client wrapper for a single task MCP server and its discovered tools."""
 
@@ -1019,7 +1160,10 @@ class Agent:
     self._last_was_error = False
     self._repeat = 0
     self._explore = 0  # successful read_file + bash calls (loop guard)
-    self._read_paths: dict[str, int] = {}  # path -> writes count at read
+    # Read set with content hashes (path -> sha256 of last content sent to the
+    # model): an unchanged re-read returns a short note instead of resending.
+    self._read_hashes: dict[str, str] = {}
+    self._read_paths: dict[str, int] = {}  # kept for compatibility/metrics
     # Expected deliverable path parsed generically from the instruction
     # (first absolute /output/ path with a document extension), or None.
     instr = getattr(session, "instruction", "") or ""
@@ -1051,6 +1195,7 @@ class Agent:
     self._gate_warned: list[str] = []
     self._gate_on = os.environ.get("LEDGERMESH_DONE_GATE", "hard") != "off"
     self._force_verify = False
+    self._force_write = False
 
   async def run(self) -> str:
     """Runs the agent tool-calling loop until the task is complete.
@@ -1102,16 +1247,11 @@ class Agent:
             "Input-token budget reached; stopping to cap cost."
         )
       action = self._checkpoint()
-      # Hard verify checkpoint (measured on v18: the model kept rewriting the
-      # same file and never called verify_ledger until the input budget ended
-      # the run). After a write with no ledger check by the verify turn, the
-      # next request offers only verify_ledger.
-      self._force_verify = (
-          self._gate_on
-          and self._writes > 0
-          and not self._ledger_called
-          and self._turns >= LM_VERIFY_BY_TURNS
-      )
+      # Budget governor, write side: at LM_WRITE_BUDGET_FRAC of the input cap
+      # a deliverable must exist; all other tools are rejected until one is
+      # written. Verify side: at LM_VERIFY_BUDGET_FRAC, or by the verify turn,
+      # verify_ledger is the only executable tool until it is called.
+      self._refresh_force_flags()
       if action == "stop":
         await self.session.log(
             f"ledgermesh: no deliverable written by turn {self._turns};"
@@ -1720,10 +1860,15 @@ class Agent:
     Returns:
       Estimated number of tokens in `self.messages`.
     """
+    return self._estimate_messages(self.messages)
+
+  @staticmethod
+  def _estimate_messages(messages: list[dict[str, Any]]) -> int:
+    """Estimates tokens for an arbitrary message list (4 JSON chars/token)."""
     return (
         sum(
             len(json.dumps({k: v for k, v in m.items() if k != "output_items"}))
-            for m in self.messages
+            for m in messages
         )
         // 4
     )
@@ -1749,20 +1894,32 @@ class Agent:
     # prompt the model answers in prose and never emits a shim tool call;
     # a final user reminder flips it to a tool_call in ~1.5 s).
     send_messages = shim_messages(list(messages))
+    # Keep the tool schema constant every turn: the shim injects it into the
+    # system message, so filtering the tool list rewrites the prompt prefix
+    # and invalidates llama-server's KV prefix cache. The forced-verify
+    # checkpoint is enforced by run_tool() rejection + the reminder below.
     tools_sent = self.tools
-    if self._force_verify:
-      tools_sent = [
-          t for t in (self.tools or [])
-          if (t.get("function") or {}).get("name") == "verify_ledger"
-      ] or self.tools
     if tool_choice == "auto" and self.tools:
       # State-aware next action (measured on v17: a fixed "read task.md"
       # reminder made the model loop re-reading the same file, writes=0).
-      if self._force_verify:
+      if self._force_write:
+        dest = self._deliverable_path or (
+            f"{self._deliverable_dir}/<your deliverable file>.md"
+            if self._deliverable_dir else "the deliverable path named in the task"
+        )
         nxt = (
-            "Next action MUST be verify_ledger, the only tool available "
-            "now. Call it with your ledger: mentions for every quantity "
-            "that appears in more than one file (id, file, locator, "
+            "BUDGET CHECKPOINT: 60% of the input budget is spent and no "
+            "deliverable has been written. Next action MUST be write_file "
+            f"creating {dest} with your best current complete content "
+            "(skeleton is fine; append=true for later parts). Do NOT read, "
+            "list, bash or verify before writing."
+        )
+      elif self._force_verify:
+        nxt = (
+            "BUDGET CHECKPOINT: the ledger checkpoint is due (80% budget or "
+            "verify turn). Next action MUST be verify_ledger, the only tool "
+            "available now. Call it with your ledger: mentions for every "
+            "quantity that appears in more than one file (id, file, locator, "
             "label, value, unit, entity) plus every hard constraint. "
             "Keep it short enough to fit in one reply."
         )
@@ -1886,12 +2043,16 @@ class Agent:
           "content": "Your last reply was empty. Reply now with exactly one "
                      "JSON tool_call object, nothing else.",
       }]
-    usage = completion.usage
-    if usage is not None and hasattr(usage, "prompt_tokens"):
+    usage = completion_usage(completion.usage)
+    if usage is not None:
+      cached = getattr(
+          getattr(usage, "prompt_tokens_details", None),
+          "cached_tokens", 0,
+      ) or 0
       await self.session.log(
           "ledgermesh: shim usage prompt="
-          f"{getattr(usage, 'prompt_tokens', 0)} completion="
-          f"{getattr(usage, 'completion_tokens', 0)}"
+          f"{usage.prompt_tokens} completion="
+          f"{usage.completion_tokens} cached={cached}"
           f" msgs={len(send_messages)} finish="
           f"{(getattr(choices[0], 'finish_reason', None) if choices else None)}"
       )
@@ -1933,15 +2094,10 @@ class Agent:
         "tool_calls" if reply.calls
         else (finish or "stop")
     )
-    usage = completion.usage
-    if usage is not None and hasattr(usage, "prompt_tokens"):
-      reply.usage = types.SimpleNamespace(
-          prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
-          completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
-          prompt_tokens_details=types.SimpleNamespace(cached_tokens=0),
-      )
+    if usage is not None:
+      reply.usage = usage
     else:
-      reply.usage = chat_usage(usage)
+      reply.usage = completion_usage(usage)
     for n, call in reply.calls.items():
       call["id"] = call["id"] or f"call_{n}_{len(self.messages)}"
       call["name"] = call["name"].split("<|")[0].strip()
@@ -2169,29 +2325,86 @@ class Agent:
     self._tok_out += int(completion or 0)
     self._tok_cache += int(cached or 0)
 
+  def _refresh_force_flags(self) -> None:
+    """Sets the budget-governor forced-tool flags for the next turn.
+
+    Write side: with no write yet, once LM_WRITE_BUDGET_FRAC of the input
+    cap is spent, only write_file/edit_file execute. Verify side: with a
+    write done but no verify_ledger call, once LM_VERIFY_BUDGET_FRAC is
+    spent or the verify turn arrives, only verify_ledger executes.
+    """
+    frac = self._budget_frac()
+    self._force_write = (
+        self._writes == 0 and frac >= LM_WRITE_BUDGET_FRAC
+    )
+    self._force_verify = (
+        self._gate_on
+        and self._writes > 0
+        and not self._ledger_called
+        and (
+            self._turns >= LM_VERIFY_BY_TURNS
+            or frac >= LM_VERIFY_BUDGET_FRAC
+        )
+    )
+
+  def _budget_frac(self) -> float:
+    """Returns cumulative input tokens as a fraction of the run cap (0..)."""
+    if LM_MAX_INPUT_TOKENS <= 0:
+      return 0.0
+    return self._tok_in / float(LM_MAX_INPUT_TOKENS)
+
+  def _missing_gate_work(self) -> bool:
+    """True while the forced deliverable or verify_ledger is still missing."""
+    no_write = self._writes == 0
+    no_deliverable = bool(
+        self._deliverable_path and not self._deliverable_written
+    )
+    no_ledger = bool(self._gate_on and not self._ledger_called)
+    return no_write or no_deliverable or no_ledger
+
   def _over_budget(self) -> bool:
-    """Returns True when cumulative input tokens exceed the run cap."""
-    return LM_MAX_INPUT_TOKENS > 0 and self._tok_in > LM_MAX_INPUT_TOKENS
+    """Returns True when cumulative input tokens exceed the run cap.
+
+    If the cap is reached while the forced deliverable or verify_ledger is
+    still missing, a bounded grace window keeps the governor running until
+    those exist (measured Phase 2 requirement: no cap death without a
+    written deliverable and one verify_ledger call).
+    """
+    if LM_MAX_INPUT_TOKENS <= 0 or self._tok_in <= LM_MAX_INPUT_TOKENS:
+      return False
+    if self._missing_gate_work():
+      grace = LM_MAX_INPUT_TOKENS * (1.0 + LM_CAP_GRACE_FRAC)
+      self._force_write = self._writes == 0
+      return self._tok_in > grace
+    return True
 
   def _checkpoint(self) -> str:
     """Returns the cost-governor action due at this turn, or "".
 
     Actions: "stop" (no deliverable written by the hard turn limit),
-    "nudge_write" (no write yet past the early-write turn, once),
-    "nudge_verify" (deliverable exists but verify_ledger has not run
-    by the verify turn, once). Writes count successful write_file /
-    edit_file calls only (bash redirections are not detectable here).
+    "nudge_write" (no write yet past the early-write turn or the write
+    budget fraction, once), "nudge_verify" (deliverable exists but
+    verify_ledger has not run by the verify turn or verify budget fraction,
+    once). Writes count successful write_file / edit_file calls only (bash
+    redirections are not detectable here).
     """
+    frac = self._budget_frac()
     if self._writes == 0:
       if self._turns >= LM_STOP_NO_WRITE_TURNS:
         return "stop"
-      if self._turns >= LM_EARLY_WRITE_TURNS and not self._nudge_write_done:
+      if (
+          self._turns >= LM_EARLY_WRITE_TURNS
+          or frac >= LM_WRITE_BUDGET_FRAC
+      ) and not self._nudge_write_done:
         self._nudge_write_done = True
         return "nudge_write"
       return ""
     if (
         not self._ledger_called
-        and self._turns >= LM_VERIFY_BY_TURNS
+        and (
+            self._turns >= LM_VERIFY_BY_TURNS
+            or frac >= LM_VERIFY_BUDGET_FRAC
+        )
         and not self._nudge_verify_done
     ):
       self._nudge_verify_done = True
@@ -2203,7 +2416,8 @@ class Agent:
     await self.session.log(
         "ledgermesh tokens:"
         f" input={self._tok_in} output={self._tok_out}"
-        f" cache_read={self._tok_cache} turns={self._turns}"
+        f" cache_read={self._tok_cache}"
+        f" fresh={max(0, self._tok_in - self._tok_cache)} turns={self._turns}"
         f" writes={self._writes}"
     )
 
@@ -2316,12 +2530,22 @@ class Agent:
       The tool output or error string.
     """
     key = name + "|" + json.dumps(args, sort_keys=True, default=str)
+    if self._force_write and name not in ("write_file", "edit_file"):
+      # Budget governor: at 60% of the input cap a deliverable must exist;
+      # only write/edit calls execute until one succeeds (enforced here
+      # because the model emits any tool name even when the reminder says
+      # otherwise).
+      return (
+          "error: deliverable-first budget checkpoint (60% of the input "
+          "budget): write the deliverable now with write_file before using "
+          "any other tool."
+      )
     if self._force_verify and name != "verify_ledger":
       # Measured on v18: restricting the offered tools is not enough, the
       # model emits write_file anyway and the shim executes it.
       return (
           "error: verify_ledger is the only tool available right now "
-          "(done-gate checkpoint). Call verify_ledger with your ledger."
+          "(budget/done-gate checkpoint). Call verify_ledger with your ledger."
       )
     if key == self._last_key and self._last_was_error:
       self._repeat += 1
@@ -2350,21 +2574,6 @@ class Agent:
       The tool output or error string.
     """
     await self.session.log(f"{name} {json.dumps(args)[:400]}")
-    # Shim-path read dedup: re-reading the identical file with no writes
-    # since wastes a full-context turn (measured loop on v17). Return a
-    # short note instead of the content again. Shim endpoints only.
-    if (
-        name == "read_file"
-        and os.environ.get("MODEL_BASE_URL")
-    ):
-      _p = self.path(str(args.get("path", "") or ""))
-      if self._read_paths.get(_p) == self._writes and _p in self._read_paths:
-        return (
-            f"note: {_p} was already read earlier in this run and has "
-            "not changed since (no writes since). Its content is in the "
-            "conversation above. Read a DIFFERENT file or move on to "
-            "bash/write_file next."
-        )
     # Read-before-write + correct-deliverable-path enforcement. Both are
     # generic: the read gate only requires that some task file was actually
     # read (read_file, or bash cat/head/ls/find/grep succeeding), and the
@@ -2428,7 +2637,28 @@ class Agent:
       }.get(name)
       if not handler:
         return f"error: there is no tool named {name}"
-      result = clip(await handler(**args))
+      result = await handler(**args)
+      if name == "read_file" and LM_READ_DEDUP and not result.startswith(
+          "error:"
+      ):
+        # Read set with content hashes: if the file bytes are unchanged
+        # since the content was last returned, return only a short note
+        # (the full content is already in the conversation above). Content
+        # is hashed fresh, so edits from any tool (bash included) are seen.
+        _p = self.path(str(args.get("path", "") or ""))
+        _h = hashlib.sha256(result.encode("utf-8", "replace")).hexdigest()
+        if self._read_hashes.get(_p) == _h:
+          await self.session.log(
+              f"context: read_file dedup {_p} sha256={_h[:12]}"
+          )
+          result = (
+              f"note: {_p} is unchanged since it was last read "
+              f"(sha256={_h[:12]}); its full content is already in the "
+              "conversation above. Do not re-read it; move on."
+          )
+        else:
+          self._read_hashes[_p] = _h
+      result = clip(result)
       if os.environ.get("MODEL_BASE_URL"):
         # Shim prompts share a small context: clip tool results harder
         # than the declared-model default (30k chars) to ~6k. Middle
@@ -2606,18 +2836,25 @@ class Agent:
   async def compact(self, force: bool = False) -> bool:
     """Compacts conversation history without modifying unread tool results.
 
-    First truncates older read tool outputs (keeping `KEEP_RECENT_RESULTS`
-    unless `force` is `True`). If that is insufficient, summarizes older turns
-    via a model call. Claude's thinking blocks stay on the kept turns: a block's
-    signature does not depend on the turns before it, and Claude refuses a tool
-    loop whose newest turn lost its block.
+    With LM_APPEND_ONLY_PREFIX (default) compaction is a deliberate,
+    occasional deterministic rebuild: between compactions the conversation
+    is strictly append-only so the server-side KV/prefix cache stays valid
+    (measured cache_n=1641 on a repeated prompt). When the prompt passes
+    compact_at(), older turns are replaced by a deterministic verbatim
+    summary stub (file paths, numbers, decisions copied without a model
+    call) plus the recent turns; no in-place per-turn trimming.
+
+    With LM_APPEND_ONLY_PREFIX=0 the legacy path runs: truncate old tool
+    outputs in place, then summarize older turns via a model call.
 
     Args:
       force: Whether compaction was triggered by a context-full error.
 
     Returns:
-      `True` if any tool results were truncated or turns were summarized.
+      `True` if the history was compacted (or trimmed), else `False`.
     """
+    if LM_APPEND_ONLY_PREFIX:
+      return await self._compact_deterministic(force)
     unread = {id(m) for m in self.unread()}
     results = [
         (n, m) for n, m in enumerate(self.messages) if m["role"] == "tool"
@@ -2647,14 +2884,6 @@ class Agent:
           or self.prompt_tokens <= self.compact_at()
       ):
         return True
-    if LM_APPEND_ONLY_PREFIX:
-      # Cache-stable append-only prefix: never replace earlier turns
-      # with summary notes (that rewrites the prefix every later call
-      # re-reads). Trimming above already shrank the prompt; if the
-      # endpoint still reports context-full, remedy() falls through to
-      # cut_unread(), and later turns trim more as the recent window
-      # slides. Set LM_APPEND_ONLY_PREFIX=0 to restore summarization.
-      return bool(cuts)
     cut = len(self.messages) - 6
     # the kept turns must not start with tool results whose call was replaced by
     # the notes
@@ -2701,6 +2930,61 @@ class Agent:
     )
     await self.session.log(f"context: replaced {cut - 2} messages with notes")
     self.prompt_tokens = self.estimate_prompt_tokens()
+    return True
+
+  async def _compact_deterministic(self, force: bool) -> bool:
+    """Cache-stable deterministic compaction with a verbatim summary stub."""
+    if len(self.messages) <= 4:
+      return False
+    target = self.compact_at()
+    keep_n = 4 if force else 10
+    cut = max(2, len(self.messages) - keep_n)
+    while cut > 2 and self.messages[cut].get("role") == "tool":
+      cut -= 1
+    if cut <= 2:
+      return False
+    dropped = list(self.messages[2:cut])
+    tail = list(self.messages[cut:])
+    stub = deterministic_stub(dropped)
+    # The first kept message must not be a user turn right after the stub
+    # user turn (consecutive user turns measured to produce empty replies);
+    # merge it into the stub message instead.
+    if tail and tail[0].get("role") == "user":
+      extra = str(tail.pop(0).get("content") or "")
+      stub = clip(stub + "\n\n[kept user note]\n" + extra, 3600)
+    while (
+        tail
+        and len(tail) > 2
+        and self._estimate_messages(
+            self.messages[:2] + [{"role": "user", "content": stub}] + tail
+        ) > target
+    ):
+      dropped.append(tail.pop(0))
+      # never leave an orphan tool result whose assistant call was dropped
+      while tail and tail[0].get("role") == "tool":
+        dropped.append(tail.pop(0))
+      stub = deterministic_stub(dropped)
+      if tail and tail[0].get("role") == "user":
+        extra = str(tail.pop(0).get("content") or "")
+        stub = clip(stub + "\n\n[kept user note]\n" + extra, 3600)
+    if force and tail:
+      # Last resort within the compaction boundary: clip oversized kept tool
+      # results so the rebuilt prompt fits.
+      for m in tail:
+        if m.get("role") == "tool" and len(m.get("content") or "") > 1200:
+          m["content"] = clip(m["content"], 1200)
+    new_messages = (
+        self.messages[:2]
+        + [{"role": "user", "content": stub}]
+        + tail
+    )
+    self.messages = new_messages
+    self.prompt_tokens = self.estimate_prompt_tokens()
+    await self.session.log(
+        "context: deterministic compaction replaced"
+        f" {len(dropped)} messages with a {len(stub)}-char verbatim stub;"
+        f" kept {len(tail)} messages; est_prompt_tokens={self.prompt_tokens}"
+    )
     return True
 
   def cut_unread(self) -> bool:

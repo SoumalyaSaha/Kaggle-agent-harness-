@@ -118,10 +118,40 @@ class TestCostGovernor(unittest.TestCase):
         a = self.agent()
         a._add_usage(600, 10, 100)
         self.assertFalse(a._over_budget())
+        # No deliverable written and no ledger call yet: the cap carries a
+        # bounded grace window (LM_CAP_GRACE_FRAC) so the governor can force
+        # them; t.cap = 1000 * (1 + 0.20) = 1200.
         a._add_usage(500, 10, 0)
+        self.assertFalse(a._over_budget())
+        a._add_usage(200, 10, 0)
         self.assertTrue(a._over_budget())
-        self.assertEqual(a._tok_in, 1100)
+        self.assertEqual(a._tok_in, 1300)
         self.assertEqual(a._tok_cache, 100)
+        # Once the forced work exists, the cap applies strictly.
+        b = self.agent()
+        b._writes = 1
+        b._ledger_called = True
+        b._add_usage(1100, 10, 0)
+        self.assertTrue(b._over_budget())
+
+    def test_write_budget_checkpoint(self):
+        harness.LM_WRITE_BUDGET_FRAC = 0.6
+        a = self.agent()
+        # 60% of 1000 tokens spent, no write yet: force a deliverable.
+        a._add_usage(600, 10, 0)
+        a._checkpoint()
+        a._refresh_force_flags()
+        self.assertTrue(a._force_write)
+        # A write clears the forced-write state and forces verify at 80%.
+        a._writes = 1
+        a._add_usage(200, 10, 0)
+        a._checkpoint()
+        a._refresh_force_flags()
+        self.assertFalse(a._force_write)
+        self.assertTrue(a._force_verify)
+        a._ledger_called = True
+        a._refresh_force_flags()
+        self.assertFalse(a._force_verify)
 
     def test_early_write_then_stop_checkpoints(self):
         a = self.agent()
