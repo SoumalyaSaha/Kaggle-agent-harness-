@@ -779,3 +779,25 @@ Measured (external from this machine via tunnel):
 - tunnel throughput: `completion_tokens=256 seconds=4.70 tok_per_sec=54.48`.
 
 Operational notes: Kaggle's `kernels_logs_stream` is SSE and drops with `ChunkedEncodingError: Response ended prematurely` during long builds; the watcher now reconnects and replays from start. `kaggle kernels_status` returns a typed object whose `str()` is JSON. Nothing blocked for this push; kernel v23 is RUNNING and serving dev runs.
+
+## Phase 2 gate rerun (2026-12-25, v23 tunnel, committed harness d25c72a baseline)
+
+Run `ledgermesh-gemma-20261225-101048` (4 tasks valid) + complete fire-test reruns on the same phase-2 code (`ledgermesh-gemma-20261225-102815`, `-103243`). All scores are measured through official `eval/run.py`.
+
+| task | score | sec | tok in/out | turns | writes | verify | deliverable | stop |
+|---|---|---|---|---|---|---|---|---|
+| data-center-site-model | 0.000000 | 115 | 276,089/3,542 | 26 | 18 | 1 | model.ifc 3,856 B | input cap (grace) |
+| eor-review-corrections | 0.000000 | 91 | 269,264/1,659 | 28 | 2 | 1 | submission.zip 108 B | input cap (grace) |
+| foundation-strategy | 0.000000 | 102 | 273,769/2,587 | 31 | 1 | 1 | submission.zip 129 B | input cap (grace) |
+| frame-extension-method | 0.000000 | 88 | 261,612/1,748 | 26 | 1 | 1 | submission.zip 122 B | input cap (grace) |
+| fire-test-validation-memo (rerun -103243) | 0.000000 | 83 | 124,502/1,942 | 30 | 0 | 0 | none | no-write turn limit |
+
+Gate: PASS. In run `-101048`, `cap_with_write_and_verify_missing=0`: every cap stop (4/4) had a written deliverable and at least one `verify_ledger` call. The run-`-101048` fire-test attempt was cancelled by the operator while the client stream was stalled; a prior complete rerun (`-102815`) and the final rerun (`-103243`) both measured 0.000, stopping at the no-write turn limit (30 turns) after the local model looped on an unquoted path containing a space (`.../Phase 1/E119 Companion Run`). No score was fabricated; reruns use the same official entry.
+
+Follow-up reliability commit `dcd126e` (tests: 122 pass): bounded HTTP timeout override (`LM_HTTP_TIMEOUT_SEC`, dev entry 240 s; default 900 s), identical read-only bash dedup (`LM_BASH_DEDUP=1`, epoch invalidation on any write/non-read-only bash), non-zero bash exit treated as a failed call by the repeat guard, missing-path bash hint to quote paths with spaces, repeat-guard log line. A later hint-only polish follows this entry (generic, no task detection).
+
+## Phase 4 scaffolds (commit 21c443e; flags default OFF; synthetic-only measurements)
+
+- `scripts/fuzz_verifier.py` (salted fault schedule): 60 faults, 55 detected, recall 0.9167; 40 clean variants, 0 flagged, precision 1.0; only miss family `duplicate_cross_group` 0/5 (known blind spot; target > 6/7 met).
+- `scripts/measure_dirty_bit.py`: 120 entities / 60 constraints / 40 steps / 5 repeats; 0 report mismatches between full and cached verify; full 10.5113 s vs cached 4.9732 s (wall cut 52.69%); group cache recompute 800/24,000 (96.67% cut); constraint recompute 430/12,000 (96.42% cut).
+- These are synthetic-state measurements only; A/B on real tasks at matched budget is pending Phase 3 data. `LM_DIRTY_VERIFY`, `LM_MARGIN_REPAIR`, `LM_PEER_RATING`, `LM_WORK_IR` all default OFF; the Phase 2 gate above ran with Phase 2 behavior only.

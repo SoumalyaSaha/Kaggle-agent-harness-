@@ -109,6 +109,23 @@ class TestBashDedup(unittest.TestCase):
         self.assertIn("output for ls -la /app", fifth)
         self.assertEqual(len(calls), 4)
 
+    def test_bash_missing_path_hint(self):
+        a = harness.Agent(FakeSession())
+
+        async def fail_bash(command, timeout_sec=120):
+            return "exit code 2\nls: cannot access '/x': No such file or directory"
+
+        a.bash = fail_bash
+        r = asyncio.run(a._run_tool("bash", {"command": "ls /x"}))
+        self.assertIn("must be quoted", r)
+        # Success output is untouched.
+        async def ok_bash(command, timeout_sec=120):
+            return "exit code 0\nfile.txt"
+
+        a.bash = ok_bash
+        ok = asyncio.run(a._run_tool("bash", {"command": "ls /x"}))
+        self.assertNotIn("Hint:", ok)
+
     def test_nonzero_bash_exit_repeat_guard(self):
         a = harness.Agent(FakeSession())
         calls = []

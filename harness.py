@@ -2694,6 +2694,9 @@ class Agent:
     else:
       self._repeat, self._last_key = 0, key
     if self._repeat >= 2:
+      # Measured on fire-test: the model repeated the same failing call far
+      # past the guard; log blocks so the failure taxonomy can count them.
+      await self.session.log(f"context: repeat guard blocked {key[:120]}")
       return (
           "error: this exact tool call already failed "
           f"{self._repeat} times; do not repeat it. Change the arguments "
@@ -2812,6 +2815,17 @@ class Agent:
       result = await handler(**args)
       if name == "bash":
         _cmd = str(args.get("command", "") or "")
+        if not result.startswith("exit code 0") and re.search(
+            r"No such file or directory|cannot access|cannot stat", result
+        ):
+          # Measured on fire-test: an unquoted path containing spaces
+          # (`ls /.../Phase 1/E119`) failed with exit code 2 and the
+          # local model looped on it instead of quoting the path.
+          result += (
+              "\nHint: a path containing spaces must be quoted in the"
+              " shell (e.g. ls \"dir with space/file\") or read with"
+              " read_file; confirm each path component with ls first."
+          )
         _ro = LM_BASH_DEDUP and _bash_is_read_only(_cmd)
         if _ro and result.startswith("exit code 0"):
           self._bash_done[_cmd] = (self._state_epoch, result)
