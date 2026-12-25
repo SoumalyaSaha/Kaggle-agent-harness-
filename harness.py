@@ -104,6 +104,21 @@ LM_CAP_GRACE_FRAC = float(os.environ.get("LM_CAP_GRACE_FRAC", "0.20"))
 # read returns a short note instead of resending content already in context.
 LM_READ_DEDUP = os.environ.get("LM_READ_DEDUP", "1") not in (
     "0", "off", "false", "")
+# Identical read-only bash command dedup: a repeated read-only command (ls,
+# cat, head, grep, pdftotext ... - ...) with no intervening write returns a
+# short note instead of re-running, because the output is unchanged and
+# already in the conversation (measured failure: repeated identical
+# pdftotext/ls loops burn the input budget).
+LM_BASH_DEDUP = os.environ.get("LM_BASH_DEDUP", "1") not in (
+    "0", "off", "false", "")
+
+
+def _http_timeout() -> float:
+  """HTTP timeout in seconds for model calls (env LM_HTTP_TIMEOUT_SEC)."""
+  try:
+    return float(os.environ.get("LM_HTTP_TIMEOUT_SEC", "900"))
+  except ValueError:
+    return 900.0
 # Phase 4 architecture-layer flags: all default OFF, each A/B measured.
 # LM_DIRTY_VERIFY: reuse cached identity-group/register-row results when
 #   their inputs did not change (dirty-bit incremental verification).
@@ -180,7 +195,7 @@ client = openai.AsyncOpenAI(
     base_url=os.environ.get("MODEL_BASE_URL"),
     api_key=os.environ.get("MODEL_API_KEY") or "none",
     max_retries=0,
-    timeout=900,
+    timeout=_http_timeout(),
 )
 
 SYSTEM = """You are an expert engineer working on a task in a Linux container. Your tools act inside it: bash (it \
@@ -410,6 +425,72 @@ def clip(text: str, limit: int = TOOL_RESULT_CHARS) -> str:
       f"{text[:head]}\n[... {len(text) - limit} characters cut"
       f" ...]\n{text[-(limit - head):]}"
   )
+
+
+# Command names whose output is safe to reuse when the exact command is
+# repeated and nothing was written in between. Deliberately conservative:
+# anything that can write/execute/delete (python, xargs, mv, cp, rm, tee,
+# redirection) is excluded, and per-command side-effect flags are rejected.
+_BASH_READ_ONLY_COMMANDS = frozenset({
+    "ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg",
+    "find", "sed", "sort", "uniq", "cut", "tr", "stat", "file", "du", "df",
+    "pdfinfo", "pdftotext", "tree", "md5sum", "sha256sum", "strings", "diff",
+    "comm", "column", "jq", "echo", "pwd", "which", "printf", "basename",
+    "dirname", "realpath", "readlink", "test", "expr", "od", "xxd", "hexdump",
+    "nl", "rev", "fold", "paste", "join", "expand", "unexpand", "tac",
+})
+_BASH_SIDE_EFFECT_RE = re.compile(
+    r"(>>?|<\(|`|\$\(|\n|;?\s*(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|"
+    r"tee|truncate|dd|pip|pip3|apt|apt-get|npm|git|python|python3|node|perl|"
+    r"ruby|make|gcc|bash|sh)\b|(?:^|\s)-{1,2}(?:in-place|delete|exec|execdir|"
+    r"ok)\b)"
+)
+
+
+def _bash_is_read_only(command: str) -> bool:
+  """Returns True if `command` looks side-effect free for dedup purposes."""
+  if not isinstance(command, str) or not command.strip():
+    return False
+  if _BASH_SIDE_EFFECT_RE.search(command):
+    return False
+  try:
+    segments = re.split(r"&&|\|\||[;|]", command)
+  except re.error:  # pragma: no cover
+    return False
+  segments = [s.strip() for s in segments]
+  if not segments or any(not s for s in segments):
+    return False
+  for i, seg in enumerate(segments):
+    try:
+      tokens = shlex.split(seg)
+    except ValueError:
+      return False
+    while tokens and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tokens[0]):
+      tokens = tokens[1:]
+    if not tokens:
+      return False
+    if i == 0 and tokens[0] == "cd" and len(tokens) == 2:
+      if len(segments) == 1:
+        return False  # a bare cd changes later relative paths
+      continue
+    cmd = tokens[0]
+    if cmd not in _BASH_READ_ONLY_COMMANDS:
+      return False
+    if cmd == "sed" and any(
+        t == "-i" or t.startswith("-i") or t.startswith("--in-place")
+        for t in tokens[1:]
+    ):
+      return False
+    if cmd == "find" and any(
+        t in ("-fprint", "-fprint0", "-fprintf", "-fls")
+        for t in tokens[1:]
+    ):
+      return False
+    if cmd == "pdftotext":
+      # Writes <input>.txt unless the output argument is '-' (stdout).
+      if len(tokens) < 2 or tokens[-1] != "-":
+        return False
+  return True
 
 
 def salvage_tool_call(text: str) -> tuple[str, str] | None:
@@ -1181,6 +1262,12 @@ class Agent:
     # model): an unchanged re-read returns a short note instead of resending.
     self._read_hashes: dict[str, str] = {}
     self._read_paths: dict[str, int] = {}  # kept for compatibility/metrics
+    # Read-only bash dedup: exact command -> (write epoch, result); the epoch
+    # advances on every successful write/edit or non-read-only bash call so a
+    # cached output is only reused while nothing could have changed.
+    self._bash_done: dict[str, tuple[int, str]] = {}
+    self._bash_hits: dict[str, int] = {}
+    self._state_epoch = 0
     # Expected deliverable path parsed generically from the instruction
     # (first absolute /output/ path with a document extension), or None.
     instr = getattr(session, "instruction", "") or ""
@@ -2614,7 +2701,15 @@ class Agent:
           "tool."
       )
     result = await self._run_tool(name, args)
-    self._last_was_error = str(result).startswith("error:")
+    text = str(result)
+    failed = text.startswith("error:")
+    if not failed and name == "bash":
+      # A non-zero bash exit is a failed call for the repeat guard: measured
+      # on fire-test, a wrong `ls` path was repeated 25+ times because its
+      # "exit code 2" result was not treated as an error.
+      m = re.match(r"exit code (-?\d+)", text)
+      failed = bool(m and m.group(1) != "0")
+    self._last_was_error = failed
     return result
 
   async def _run_tool(self, name: str, args: dict[str, Any]) -> str:
@@ -2692,7 +2787,41 @@ class Agent:
       }.get(name)
       if not handler:
         return f"error: there is no tool named {name}"
+      if name == "bash":
+        _cmd = str(args.get("command", "") or "")
+        if LM_BASH_DEDUP and _bash_is_read_only(_cmd):
+          _hit = self._bash_done.get(_cmd)
+          if _hit is not None and _hit[0] == self._state_epoch:
+            _hits = self._bash_hits.get(_cmd, 0) + 1
+            self._bash_hits[_cmd] = _hits
+            await self.session.log(
+                f"context: bash dedup {_cmd[:90]} hits={_hits}")
+            if _hits >= 2:
+              return (
+                  "error: this identical read-only bash command already ran"
+                  " and nothing has been written since; its output is in the"
+                  " conversation above. Do not repeat it; change the command"
+                  " or move on."
+              )
+            return (
+                "note: this identical read-only bash command already ran and"
+                " nothing was written since; its output is already in the"
+                " conversation above. Do not repeat it; use that output and"
+                " move on."
+            )
       result = await handler(**args)
+      if name == "bash":
+        _cmd = str(args.get("command", "") or "")
+        _ro = LM_BASH_DEDUP and _bash_is_read_only(_cmd)
+        if _ro and result.startswith("exit code 0"):
+          self._bash_done[_cmd] = (self._state_epoch, result)
+          self._bash_hits.pop(_cmd, None)
+        elif not _ro:
+          # Unknown/side-effecting bash (even one that errored) may have
+          # changed files, so invalidate cached read-only outputs.
+          self._state_epoch += 1
+          self._bash_done.clear()
+          self._bash_hits.clear()
       if name == "read_file" and LM_READ_DEDUP and not result.startswith(
           "error:"
       ):
@@ -2723,6 +2852,9 @@ class Agent:
           "error:"
       ):
         self._writes += 1  # cost-governor early-deliverable checkpoint
+        self._state_epoch += 1
+        self._bash_done.clear()
+        self._bash_hits.clear()
         changed_path = self.path(str(args.get("path", "") or ""))
         if self._deliverable_path and changed_path == self._deliverable_path:
           self._deliverable_written = True

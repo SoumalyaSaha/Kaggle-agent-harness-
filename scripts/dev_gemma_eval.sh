@@ -38,7 +38,8 @@ caps = {"LM_MAX_INPUT_TOKENS": "250000", "LM_EARLY_WRITE_TURNS": "6",
         "LM_REQUIRE_READ": "1", "LM_CONTEXT_WINDOW": "32768",
         "LM_GATE_REFUSALS": "3", "LM_WRITE_BUDGET_FRAC": "0.60",
         "LM_VERIFY_BUDGET_FRAC": "0.80", "LM_CAP_GRACE_FRAC": "0.20",
-        "LM_READ_DEDUP": "1"}
+        "LM_READ_DEDUP": "1", "LM_BASH_DEDUP": "1",
+        "LM_HTTP_TIMEOUT_SEC": "240"}
 for k, v in caps.items():
     t, n = re.subn(rf'(?m)^(\s*{k}:\s*)"[^"]*"', rf'\g<1>"{v}"', t)
     if not n:
