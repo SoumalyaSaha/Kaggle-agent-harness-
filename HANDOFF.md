@@ -843,3 +843,12 @@ Measured on 2026-12-31 (UTC):
   - `TOOL_CALL_GATE status=200 ... tool_calls=[calculator {"expr": "2+2"}]`, `TOOL_CALL_OK name=calculator`
   - `TUNNEL_URL=<redacted>`; external probe `GET /v1/models` 200 in 1.13 s (1038 bytes).
 - Phase 3 driver relaunched 11:35:44Z (launches reset to 0 first; state 0/29 done, 0 infra_failed); run dir `ledgermesh-gemma-20261231-113632`, first launch builds task images (`solar-supplemental-review`, ...).
+
+## Docker Desktop / WSL crash during task-image builds and recovery (2026-12-31 ~12:37 UTC)
+
+Measured:
+- `eval/run.py` stages tasks sequentially and builds each missing task image synchronously (`stage_tasks` loop, `LOCAL_BUILD_SEC=3600`). 7 task images existed at start; 10 dev29 tasks have `verifier_image="task"` with absent images (12 tasks need no image build).
+- Build times measured in run `ledgermesh-gemma-20261231-113632`: `plebench-task-solar-supplemental-review` built at 11:57:29Z (~21 min after 11:36:35 start); `plebench-task-solar-witness-test-package` built at 12:28:38Z (~31 min later). Staging reached 14/29 task dirs; 9 task images present; no trials had started (0 containers, 0/29 done, 0 infra_failed, no `results.json`).
+- At ~12:37Z Docker Desktop restarted on its own; WSL integration for Ubuntu stopped with `Wsl/Service/CreateInstance/E_UNEXPECTED` ("Catastrophic failure"); `settings-store.json` had been reset to `EnableIntegrationWithDefaultWslDistro=false` with no `IntegratedWslDistros`; `docker` inside WSL lost `/var/run/docker.sock`. The driver/eval processes died (launcher exit 1). Kaggle tunnel was unaffected: `GET /v1/models` 200 in 1.03 s at 12:42:55Z.
+- Recovery: `wsl --shutdown` (Ubuntu already Stopped; no running jobs) then `wsl -d Ubuntu -e echo UBUNTU_OK` succeeded; `docker desktop restart` brought Engine 29.8.0 back on Windows; stopped Docker Desktop, rewrote `settings-store.json` (`EnableIntegrationWithDefaultWslDistro=true`, `IntegratedWslDistros=["Ubuntu"]`, backup `.bak_reset_1241`), started Docker Desktop; WSL `docker version` shows client=29.8.0 server=29.8.0 and `docker ps` works.
+- Reset per-task launches to 0 and relaunched the driver at 12:43:16Z detached via `Start-Process wsl.exe -e bash run_phase3_bg.sh` (launcher PID 13988); state stayed 0/29 done, 0 infra_failed. The 9 existing task images are skipped by staging; at 12:43:40Z `eval/run.py` was building `fire-solve-convergence`'s image (task 13 in dev-set order).
