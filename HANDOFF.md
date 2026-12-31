@@ -880,3 +880,13 @@ Measured:
 - Relaunched the driver at 16:45:12Z (run `ledgermesh-gemma-20261231-164523`). The missing `pre-application-capacity-response` image built at 16:56:50Z; all 29 tasks staged and eval reported `attempt 1: 29 task(s), 1 at a time`. At 17:02-17:04Z the first task's main, egress sidecar, and `plebench-serve` containers were up; serve logs showed `ledgermesh done-gate on`. A detached host disk guard remains active with a 4 GB free-space kill threshold.
 
 First successful Phase 3 trial measured in run `ledgermesh-gemma-20261231-164523`: `data-hall-mep-routing` DONE at 17:07:48Z, reward **0.0**, `sec=278.3`, input tokens 267,716, output 9,953, writes 23, `verify_ledger_calls=1`, deliverables captured, no exception. State then showed 1 done, 27 pending, and 1 stale `infra_failed` (`fire-test-validation-memo` from the credential outage; its retry was already running and overwrites that status on completion). C: free was 9.93 GB and stable during the first trial.
+
+## Early Phase 3 outcomes and judge bottleneck (2026-12-31 17:47 UTC)
+
+Measured from run `ledgermesh-gemma-20261231-164523`:
+- `data-hall-mep-routing-offset` DONE at 17:24:09Z, reward 0.0, 280.5 s, 281,668 input / 11,633 output tokens, 1 write, 3 verify calls, input-cap stop.
+- `fire-test-validation-memo` agent run finished in 192.5 s with 263,174 input / 6,468 output tokens, 2 writes and 10 verify calls, but the rubric judge returned HTTP 524 and no reward file was written; driver recorded `RewardFileNotFoundError` as infra failure.
+- `eor-review-corrections` agent run finished in 136.4 s (264,848 input / 3,375 output tokens, 16 serve requests), but its grader spent roughly 17 min retrying the unavailable judge and wrote `judge_status='unavailable'`; no reward was produced.
+- A task-configuration scan of the staged 29 tasks found 16 rubric/judge-graded tasks and 13 deterministic/check tasks. Judge outages therefore affect a large fraction of the volume run and can add many minutes per affected task.
+- First-task trajectory taxonomy: Gemma repeatedly rewrote the same truncated `output/solution.py` (512 output-token cap; truncated tool-call salvage fired repeatedly), made 23 writes, then hit the 250k input cap; the deterministic verifier failed because the expected `input/model.ifc` path was absent.
+- Host disk: pruned 21.12 GB of unused Docker build cache after the first trial; Docker VHDX was 260.47 GB but C: free stayed ~9.9 GB because freed blocks are reused internally. Disk guard remains active at a 4 GB threshold. A long state/launcher watcher (`watch_phase3_long.py`) is running outside the repo and will report launcher exit or terminal state.
