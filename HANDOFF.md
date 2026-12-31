@@ -890,3 +890,16 @@ Measured from run `ledgermesh-gemma-20261231-164523`:
 - A task-configuration scan of the staged 29 tasks found 16 rubric/judge-graded tasks and 13 deterministic/check tasks. Judge outages therefore affect a large fraction of the volume run and can add many minutes per affected task.
 - First-task trajectory taxonomy: Gemma repeatedly rewrote the same truncated `output/solution.py` (512 output-token cap; truncated tool-call salvage fired repeatedly), made 23 writes, then hit the 250k input cap; the deterministic verifier failed because the expected `input/model.ifc` path was absent.
 - Host disk: pruned 21.12 GB of unused Docker build cache after the first trial; Docker VHDX was 260.47 GB but C: free stayed ~9.9 GB because freed blocks are reused internally. Disk guard remains active at a 4 GB threshold. A long state/launcher watcher (`watch_phase3_long.py`) is running outside the repo and will report launcher exit or terminal state.
+
+## Second host-full stop during Phase 3; partial run and cleanup (2026-12-31 18:35 UTC / 2027-01-01 00:35 IST)
+
+Measured partial outcome for run `ledgermesh-gemma-20261231-164523`:
+- Four tasks reached DONE, all reward 0.0: `data-hall-mep-routing` (278.3 s), `data-hall-mep-routing-offset` (280.5 s), `foundation-strategy` (379.9 s), `data-center-site-model` (400.5 s). All four hit the 250k input cap; writes/verify were 23/1, 1/3, 1/6, and 14/1 respectively.
+- Seven tasks were recorded infra-failed before the run died: `fire-test-validation-memo` and `eor-review-corrections` (judge 524/unavailable after agent completion), `landscape-sheet-revision` and `engineers-estimate-check` (environment-build network/DNS failures), `footing-settlement-verification` (Docker compose failure), and `solar-supplemental-review` + `solar-witness-test-package` (Docker API 500 / failed platform detection as the engine became unhealthy).
+- The driver log reports `run exit rc=-7` at 18:35:21Z with 18 tasks still pending; `results.json` was not written and the driver/launcher process was terminated by the subsequent WSL shutdown.
+- Disk guard measured C: free falling 6.61 -> 6.02 -> 2.99 GB and triggered at 23:56:21 IST (18:26:21Z). Its WSL `pkill` calls returned -1 under the failing vsock/Docker state, so the eval did not stop immediately; post-kill free space was 0.05 GB and Windows later reported 0.00 GB. `docker_data.vhdx` measured 270.19 GB after the stop (from 247.72 GB at 15:05Z). Growth came from per-trial Harbor environment images/build layers in addition to the prebuilt task images.
+
+Host recovery measured:
+- Deleted the NVIDIA driver download cache (~0.78 GB).
+- Moved with junctions to D: the remaining Chrome user profile (~4.8 GB after the earlier on-device model cleanup), `C:\ProgramData\NVIDIA\NGX` (~3.0 GB), GitHub Desktop data (~1.1 GB), `jcode` data (~1.9 GB), `.gradle` (~1.4 GB), and Roaming VS Code data (~0.4 GB). C: free recovered to ~12.7 GB; D: free ~61 GB.
+- Docker Desktop/WSL were left stopped while a reaper strategy was prepared: future runs need periodic cleanup of old per-trial Harbor environment images, stopped containers, and >2 h build cache so internal Docker free blocks are reused instead of expanding the VHDX until C: is full.
