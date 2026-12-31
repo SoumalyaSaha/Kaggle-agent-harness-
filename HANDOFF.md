@@ -903,3 +903,11 @@ Host recovery measured:
 - Deleted the NVIDIA driver download cache (~0.78 GB).
 - Moved with junctions to D: the remaining Chrome user profile (~4.8 GB after the earlier on-device model cleanup), `C:\ProgramData\NVIDIA\NGX` (~3.0 GB), GitHub Desktop data (~1.1 GB), `jcode` data (~1.9 GB), `.gradle` (~1.4 GB), and Roaming VS Code data (~0.4 GB). C: free recovered to ~12.7 GB; D: free ~61 GB.
 - Docker Desktop/WSL were left stopped while a reaper strategy was prepared: future runs need periodic cleanup of old per-trial Harbor environment images, stopped containers, and >2 h build cache so internal Docker free blocks are reused instead of expanding the VHDX until C: is full.
+
+## Recovery and Phase 3 resume (2026-12-31 19:08 UTC)
+
+Measured recovery actions:
+- After the second disk-full stop, killed hung Docker CLI/Desktop processes, ran `wsl --shutdown`, restarted Docker Desktop, and confirmed Engine 29.8.0. Docker had rewritten WSL `~/.docker/config.json` to `{"credsStore":"desktop.exe"}`; it was replaced again with `{}`.
+- Removed only the three leftover per-trial `*__env-*` images and pruned **56.8 GB of unused BuildKit cache** (`docker builder prune -af`). The 17 `plebench-task-*` images and unrelated project images were retained.
+- Started a local-only detached `docker_reaper.ps1` (outside the repo): every 2 min it removes stopped Harbor `__env-`/`__verifier__` containers/images older than 30 min, dangling images, and BuildKit cache older than 30 min; it never matches `plebench-task-*`, `plebench-serve`, or unrelated project containers. A fresh 4 GB disk guard and long state watcher were also started.
+- Reset launch counters and relaunched the driver at **19:07:51Z** with **25 remaining tasks** (the four DONE tasks excluded). New run dir: `ledgermesh-gemma-20261231-190845` (created 19:08:45Z). First retry was `fire-test-validation-memo`; its environment and `plebench-serve` containers were up at 19:10Z. C: free was ~11.8 GB after the first environment build.
