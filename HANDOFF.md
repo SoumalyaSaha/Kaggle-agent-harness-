@@ -834,3 +834,12 @@ Measured on 2026-12-31 (UTC):
 
 - `tests/test_phase6_native_toolcalls.py` starts a local stdlib HTTP server that streams an OpenAI-compatible SSE response with native `tool_calls` deltas (arguments split across chunks), patches the module-level OpenAI client while `MODEL_BASE_URL` is unset (declared path, no shim), and asserts the harness parses `finish=tool_calls`, id `call_native_1`, name `read_file`, reassembled JSON arguments, and usage (prompt 12 / completion 5). The request seen by the mock has `stream=true`, `tools` and `tool_choice=auto`. This is a mock-server test only (no live declared-model call).
 - Full suite: 123 tests pass (`python -m unittest discover -s tests`).
+
+## Kernel session back up and Phase 3 relaunched (2026-12-31 11:35 UTC)
+
+- Unversioned Kaggle status reached RUNNING (10:56:12Z) and its SSE log stream worked (the interactive session executes the notebook; versions 24-28 were all cancelled by request). Measured gates in the stream (`v28_live.txt`, copied to `v23_live2.txt`; tunnel URL never committed):
+  - `GPU_RESIDENCY_OK total_used_MiB=17772`
+  - `LOCAL_INFERENCE_OK ... tokens=32 seconds=1.03 tok_per_sec=31.07`
+  - `TOOL_CALL_GATE status=200 ... tool_calls=[calculator {"expr": "2+2"}]`, `TOOL_CALL_OK name=calculator`
+  - `TUNNEL_URL=<redacted>`; external probe `GET /v1/models` 200 in 1.13 s (1038 bytes).
+- Phase 3 driver relaunched 11:35:44Z (launches reset to 0 first; state 0/29 done, 0 infra_failed); run dir `ledgermesh-gemma-20261231-113632`, first launch builds task images (`solar-supplemental-review`, ...).
