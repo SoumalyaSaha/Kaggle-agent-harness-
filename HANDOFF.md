@@ -819,3 +819,13 @@ Measured after the Docker socket returned:
 - The Phase 3 eval (run `ledgermesh-gemma-20261225-141143`) still fails before any task: `Docker failed: building the ledgermesh-gamma builder image; see /home/soumalyasaha/.cache/plebench/ledgermesh-gamma/builder.log`.
 - `builder.log` has no new entries after 14:01 (last entries: connection errors from 10:07 and 14:01).
 - Driver state after relaunch: 0/29 done, 0 infra_failed; launches reset to 0 then 1; the driver is waiting on the failing launch.
+
+## Session restart 2026-12-31: Docker restored, kernel re-push canceled, interactive session not API-visible
+
+Measured on 2026-12-31 (UTC):
+- The date in the environment is now 2026-12-31 (~6 days after the 2026-12-25 attempts); the v23 tunnel is dead (kernel status was COMPLETE).
+- Docker Desktop was not running on Windows. After starting it, WSL reported `The command 'docker' could not be found in this WSL 2 distro`; `settings-store.json` had default values (`EnableIntegrationWithDefaultWslDistro=false`, no `IntegratedWslDistros`). Docker Desktop was stopped, `IntegratedWslDistros=["Ubuntu"]` and `EnableIntegrationWithDefaultWslDistro=true` were written to `settings-store.json`, and Docker Desktop was restarted. Verified from WSL: `docker version` shows Client 29.8.0 + Server Docker Desktop 4.91.0 (Engine 29.8.0); `docker ps` responds.
+- Kernel push: `kaggle kernels push -p kaggle/gemma-2xt4` reported version 24 pushed; API status showed QUEUED. Later, version 24 and version 25 both report `CANCEL_ACKNOWLEDGED`, failureMessage `Canceled by request.` The unversioned status stays `QUEUED`.
+- A browser-side interactive session with GPU T4 x2 is visible in the Kaggle UI, and GPU quota used increased 368 s -> 416 s while it runs (quota: 30 h allowed, refresh 2027-01-02 00:00 UTC, so quota is not the blocker). The public Kaggle SDK/CLI only exposes versioned kernel sessions: `kernels_logs` returns 0 bytes for the slug and versions 24/25, `kernels_logs_stream` returns HTTP 400, and `get_kernel_session_status` reports only status/failureMessage. The interactive session's output/tunnel URL is not reachable through the API.
+- Phase 3 unchanged: 0/29 tasks done, 0 infra_failed; no results.json in run `ledgermesh-gemma-20261225-141143`. On 2026-12-25 the 14:10 attempt did get past the builder step and started building task images (solar-supplemental-review, solar-witness-test-package, fire-solve-convergence) before the machine went idle; the earlier attempt had already cached 17 task-image directories under `~/.cache/plebench/task-images/` (12-25 13:29-13:57).
+- Offline ablation re-run (`scripts/measure_gate_ablation.py`): gate_on_blocks 3/4 states, gate_off_blocks 0/4, salvage recovered 4/5 samples.
