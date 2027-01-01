@@ -14,7 +14,10 @@
 
 """Tests for the harness 402-credit remedy (Agent.shrink_for_credits)."""
 
+import asyncio
+import io
 import unittest
+import zipfile
 
 import harness
 
@@ -77,6 +80,72 @@ class TestShrinkForCredits(unittest.TestCase):
         err = ("402 in_flight_budget_exhausted ... "
                "'Retry-After': '120'}")
         self.assertEqual(harness.Agent._retry_after(err), 120)
+
+
+class ArtifactSession(FakeSession):
+    workdir = "/tmp/proj"
+    mcp_servers = []
+    limits = {}
+
+    def __init__(self):
+        self.files = {}
+
+    async def read_file(self, path):
+        return self.files.get(path, b"")
+
+    async def exec(self, command, timeout=60):
+        path = "/tmp/proj/output/submission.zip"
+        if path in command and self.files.get("loose"):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("answer.md", self.files["loose"])
+            self.files[path] = buf.getvalue()
+            return {"exit_code": 0, "output": "packed 1 files 123 bytes"}
+        return {"exit_code": 3, "output": "no loose files"}
+
+
+class TestZipContainerDeliverables(unittest.TestCase):
+    def test_write_file_rejects_zip_container_extensions(self):
+        a = harness.Agent(ArtifactSession())
+        res = asyncio.run(a._run_tool("write_file", {
+            "path": "/tmp/proj/output/submission.zip",
+            "content": "PK\x03\x04fake",
+        }))
+        self.assertTrue(res.startswith("error:"))
+        self.assertIn("ZIP-container", res)
+
+    def test_corrupt_zip_blocks_finish_without_loose_files(self):
+        s = ArtifactSession()
+        s.files["/tmp/proj/output/submission.zip"] = b"PK\x03\x04fake"
+        a = harness.Agent(s)
+        a._deliverable_path = "/tmp/proj/output/submission.zip"
+        a._deliverable_written = True
+        msg = asyncio.run(a._artifact_blockers())
+        self.assertIn("not a readable ZIP", msg)
+
+    def test_auto_packs_loose_files_into_valid_zip(self):
+        s = ArtifactSession()
+        s.files["/tmp/proj/output/submission.zip"] = b"PK\x03\x04fake"
+        s.files["loose"] = b"# answer"
+        a = harness.Agent(s)
+        a._deliverable_path = "/tmp/proj/output/submission.zip"
+        a._deliverable_written = True
+        msg = asyncio.run(a._artifact_blockers())
+        self.assertEqual(msg, "")
+        with zipfile.ZipFile(io.BytesIO(
+                s.files["/tmp/proj/output/submission.zip"])) as z:
+            self.assertEqual(z.namelist(), ["answer.md"])
+
+    def test_valid_existing_zip_passes(self):
+        s = ArtifactSession()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("a.txt", "ok")
+        s.files["/tmp/proj/output/submission.zip"] = buf.getvalue()
+        a = harness.Agent(s)
+        a._deliverable_path = "/tmp/proj/output/submission.zip"
+        a._deliverable_written = True
+        self.assertEqual(asyncio.run(a._artifact_blockers()), "")
 
     def test_retry_after_from_headers(self):
         class Resp:

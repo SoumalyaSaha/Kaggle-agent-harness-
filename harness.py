@@ -40,7 +40,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
+import zipfile
 import os
 import posixpath
 import re
@@ -77,6 +79,12 @@ TOOL_RESULT_CHARS = 30_000
 DIRECT_MCP_CHARS = 40_000
 # functions one request may offer (OpenAI's limit), the built-in four included
 MAX_TOOLS = 128
+# Office/archive deliverables with ZIP container bytes. write_file is text-only;
+# allowing it on these names produced literal "PK..." or truncated files that
+# no reader can open (measured on the Gemma dev runs).
+ZIP_CONTAINER_EXTS = (
+    ".zip", ".xlsx", ".docx", ".pptx", ".odt", ".ods", ".odp",
+)
 KEEP_RECENT_RESULTS = 12
 FINISH_MARGIN_SEC = 180
 RETRY_WAITS = (5, 15, 30, 60, 120)
@@ -1336,6 +1344,15 @@ class Agent:
           "write large files in several write_file calls with append=true, "
           "never one huge call. Read the task files before writing anything."
       )
+      system_text += (
+          "\nNever write .zip, .xlsx, .docx or .pptx deliverables with "
+          "write_file: they are ZIP containers, so plain text or literal "
+          "PK bytes saved under those names is invalid. Write the loose "
+          "files first, then build the archive with a short Python zipfile "
+          "script run through bash."
+          "\nIf you write a Python script deliverable, run it once with "
+          "bash on the task inputs to confirm it executes before finishing."
+      )
     self.messages = [
         {"role": "system", "content": system_text},
         {"role": "user", "content": self.session.instruction},
@@ -1457,7 +1474,10 @@ class Agent:
           # per distinct blocker set so the model can fix the ledger and
           # its deliverables; the same blockers again let the finish stand
           # (the finish-margin check at the top still bounds the loop).
+          artifact = await self._artifact_blockers()
           blockers = self._gate_blockers()
+          if artifact:
+            blockers = (blockers + "\n" + artifact).strip()
           # Refusals per distinct blocker set: 1 by default (declared
           # path); LM_GATE_REFUSALS raises it for weaker local models
           # that otherwise finish after a single refused attempt.
@@ -2013,18 +2033,33 @@ class Agent:
     if tool_choice == "auto" and self.tools:
       # State-aware next action (measured on v17: a fixed "read task.md"
       # reminder made the model loop re-reading the same file, writes=0).
+      zip_dest = bool(
+          self._deliverable_path
+          and self._deliverable_path.lower().endswith(ZIP_CONTAINER_EXTS)
+      )
       if self._force_write:
         dest = self._deliverable_path or (
             f"{self._deliverable_dir}/<your deliverable file>.md"
             if self._deliverable_dir else "the deliverable path named in the task"
         )
-        nxt = (
-            "BUDGET CHECKPOINT: 60% of the input budget is spent and no "
-            "deliverable has been written. Next action MUST be write_file "
-            f"creating {dest} with your best current complete content "
-            "(skeleton is fine; append=true for later parts). Do NOT read, "
-            "list, bash or verify before writing."
-        )
+        if zip_dest:
+          nxt = (
+              "BUDGET CHECKPOINT: 60% of the input budget is spent and no "
+              f"deliverable has been written. {dest} is a ZIP container: "
+              "do NOT call write_file on it. Next action MUST be bash "
+              "running a short python3 script that writes your deliverable "
+              f"files under its output folder and zips them into {dest} "
+              "with zipfile (check with python3 -m zipfile -l). Do NOT "
+              "read, list or verify before creating it."
+          )
+        else:
+          nxt = (
+              "BUDGET CHECKPOINT: 60% of the input budget is spent and no "
+              "deliverable has been written. Next action MUST be write_file "
+              f"creating {dest} with your best current complete content "
+              "(skeleton is fine; append=true for later parts). Do NOT read, "
+              "list, bash or verify before writing."
+          )
       elif self._force_verify:
         nxt = (
             "BUDGET CHECKPOINT: the ledger checkpoint is due (80% budget or "
@@ -2053,13 +2088,23 @@ class Agent:
         )
       elif self._writes == 0 and self._explore >= 3:
         dest = self._deliverable_path or "the deliverable path named in the task"
-        nxt = (
-            "STOP exploring: you have already made several read/bash "
-            "calls and written nothing. Next action MUST be write_file "
-            f"creating a first skeleton deliverable at {dest} (best "
-            "current content, even if rough; append=true for later "
-            "parts). Do not read or list anything first."
-        )
+        if zip_dest:
+          nxt = (
+              "STOP exploring: you have already made several read/bash "
+              f"calls and written nothing. {dest} is a ZIP container: "
+              "do NOT call write_file on it. Next action MUST be bash "
+              "running a short python3 script that writes the deliverable "
+              "files into its output folder and zips them into that exact "
+              "path with zipfile. Do not read or list anything first."
+          )
+        else:
+          nxt = (
+              "STOP exploring: you have already made several read/bash "
+              "calls and written nothing. Next action MUST be write_file "
+              f"creating a first skeleton deliverable at {dest} (best "
+              "current content, even if rough; append=true for later "
+              "parts). Do not read or list anything first."
+          )
       elif self._writes == 0:
         nxt = (
             "You have read task files. Do NOT read the same file again. "
@@ -2068,20 +2113,23 @@ class Agent:
             "a first skeleton deliverable at its final path."
         )
       elif self._deliverable_path and not self._deliverable_written:
-        ziphint = (
-            " It is a .zip: write the loose deliverable files first, "
-            "then build a real zip with bash (e.g. cd output && zip -r "
-            "submission.zip <files>, or python3 -m zipfile -c); plain "
-            "text in a .zip-named file is invalid."
-            if self._deliverable_path.endswith(".zip") else ""
-        )
-        nxt = (
-            f"The required deliverable is {self._deliverable_path}. "
-            "Next action MUST create that exact file: write_file to that "
-            "path (append=true for later parts) or bash (e.g. python3 "
-            "zipfile) to build it from your files. Relative paths resolve "
-            f"in {self._project_dir or self.session.workdir}." + ziphint
-        )
+        if zip_dest:
+          nxt = (
+              f"The required deliverable is {self._deliverable_path}, a "
+              "ZIP container. write_file on it is rejected. Next action "
+              "MUST be bash running a short python3 zipfile script that "
+              "writes the loose deliverable files and builds that exact "
+              "archive from them (check it with python3 -m zipfile -l). "
+              f"Relative paths resolve in {self._project_dir or self.session.workdir}."
+          )
+        else:
+          nxt = (
+              f"The required deliverable is {self._deliverable_path}. "
+              "Next action MUST create that exact file: write_file to that "
+              "path (append=true for later parts) or bash (e.g. python3 "
+              "zipfile) to build it from your files. Relative paths resolve "
+              f"in {self._project_dir or self.session.workdir}."
+          )
       elif self._deliverable_dir and self._writes == 0:
         nxt = (
             f"Write your answer file(s) under {self._deliverable_dir}/ "
@@ -2102,13 +2150,18 @@ class Agent:
             "edit_file, or verify_ledger). Do not repeat a tool call "
             "with the same arguments you already made."
         )
+      zip_rule = (
+          " Never call write_file on a .zip/.xlsx/.docx/.pptx path: use "
+          "bash with a short python3 zipfile script instead."
+          if zip_dest else ""
+      )
       reminder = (
           "IMPORTANT: Your reply MUST be exactly one JSON object and "
           "nothing else: "
           '{"tool_call":{"name":"<tool_name>","arguments":{...}}}. '
           "No prose, no markdown, no code fences. Keep arguments SHORT: "
           "for write_file at most ~600 characters of content per call, "
-          "append=true for the rest. " + nxt
+          "append=true for the rest. " + nxt + zip_rule
           + " Do not explain your plan."
       )
       if send_messages and send_messages[-1].get("role") == "user":
@@ -2532,6 +2585,84 @@ class Agent:
         f" writes={self._writes}"
     )
 
+  async def _artifact_blockers(self) -> str:
+    """Checks ZIP-container deliverables and auto-packs loose sibling files.
+
+    A .zip/.xlsx/.docx/.pptx deliverable must be a readable archive with at
+    least one member. If it is missing or corrupt but the model wrote loose
+    files beside it, pack those loose files into the deliverable path (a
+    generic container step, not task-specific). Returns blocker text, or ""
+    when the artifact is valid or no ZIP-container deliverable was named.
+    """
+    p = self._deliverable_path
+    if not self._gate_on or not p:
+      return ""
+    if not p.lower().endswith(ZIP_CONTAINER_EXTS):
+      return ""
+
+    def valid(data: bytes) -> bool:
+      if not data:
+        return False
+      try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+          return bool(z.namelist())
+      except (zipfile.BadZipFile, OSError, ValueError):
+        return False
+
+    data = b""
+    if self._deliverable_written:
+      try:
+        data = await self.session.read_file(p)
+      except Exception:
+        data = b""
+    if valid(data):
+      return ""
+    parent = posixpath.dirname(p)
+    script = (
+        "import os, sys, zipfile\n"
+        "base, out = sys.argv[1], sys.argv[2]\n"
+        "files = []\n"
+        "for root, dirs, names in os.walk(base):\n"
+        "    for n in names:\n"
+        "        fp = os.path.join(root, n)\n"
+        "        if os.path.abspath(fp) == os.path.abspath(out):\n"
+        "            continue\n"
+        "        if n.lower().endswith(('.zip', '.xlsx', '.docx', '.pptx')):\n"
+        "            continue\n"
+        "        files.append(fp)\n"
+        "if not files:\n"
+        "    print('no loose files')\n"
+        "    sys.exit(3)\n"
+        "with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:\n"
+        "    for fp in files:\n"
+        "        z.write(fp, os.path.relpath(fp, base))\n"
+        "print('packed', len(files), 'files', os.path.getsize(out), 'bytes')\n"
+    )
+    command = (
+        "python3 - " + shlex.quote(parent) + " " + shlex.quote(p)
+        + " <<'PY'\n" + script + "PY"
+    )
+    try:
+      res = await self.session.exec(command, 60)
+      if res.get("exit_code") == 0 and "packed" in (res.get("output") or ""):
+        data = await self.session.read_file(p)
+        if valid(data):
+          self._deliverable_written = True
+          self._writes += 1
+          self._state_epoch += 1
+          await self.session.log(
+              "ledgermesh: auto-packed loose files into " + p)
+          return ""
+    except Exception:
+      pass
+    return (
+        "LedgerMesh: the deliverable " + p + " is not a readable ZIP "
+        "archive (" + str(len(data)) + " bytes). Plain text, literal PK "
+        "bytes or a truncated file under that name is invalid. Write the "
+        "loose files, then build the archive with bash and python3 "
+        "zipfile; check it with python3 -m zipfile -l."
+    )
+
   def _gate_blockers(self) -> str:
     """Returns the done-gate blocker text from the last ledger report.
 
@@ -2736,6 +2867,20 @@ class Agent:
         return (
             "error: read the task files first (read_file on the task "
             "brief/documents, or bash ls/cat) before writing any file"
+        )
+      if name == "write_file" and str(args.get("path", "") or "").lower(
+          ).endswith(ZIP_CONTAINER_EXTS):
+        # Text write_file cannot produce a valid ZIP container. Refuse it
+        # before corrupt bytes reach the deliverable path and give the
+        # generic archive-building recipe instead.
+        return (
+            "error: write_file is text-only and cannot create a valid "
+            "ZIP-container deliverable (.zip, .xlsx, .docx, .pptx). Write "
+            "the loose content files first, then build the archive with "
+            "a short python3 zipfile script run through bash, e.g. "
+            "python3 -c \"import zipfile; z=zipfile.ZipFile('output/submission.zip','w'); "
+            "z.write('output/answer.md','answer.md'); z.close()\". "
+            "Verify with python3 -m zipfile -l."
         )
       if name == "write_file" and not str(args.get("content") or ""):
         # Measured: a truncated tool call salvaged without its content made
