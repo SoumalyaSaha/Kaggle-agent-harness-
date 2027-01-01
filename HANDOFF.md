@@ -928,3 +928,15 @@ Measured kernel v30 gates from the SSE log at READY (04:45:58Z): two T4s visible
 The environment prebuild was only partially successful: simple environments (`fire-test-validation-memo`, `eor-review-corrections`, `frame-extension-method`) built OK; several heavy apt-based environments failed quickly during another short DNS/apt outage, while a plain debug rebuild of `engineers-estimate-check` progressed through uv dependency installation before it was intentionally canceled to free BuildKit for the official run. The competing prebuild/debug builds were terminated at ~04:52Z after the official eval remained on its builder step; BuildKit layers from completed steps remain cached.
 
 Restarted the Docker reaper (v2: per-trial `__env-`/`__verifier__` image/container cleanup after 30 min; BuildKit cache prune only older than 6 h) and a fresh 4 GB disk guard. Reset launch counters and started the driver at **04:48:00Z** with **24 remaining tasks**; run dir `ledgermesh-gemma-20270101-045146` appeared at 04:51:46Z. The first retry, `fire-test-validation-memo`, reached DONE at 04:57:02Z with reward **0.0**, 99.6 s, 0 writes, 0 verify calls; its grader JSON reported `candidate: "no deliverable collected"`. State then showed 6 done / 22 infra / 1 pending. C: free was ~10.0 GB during the first trial.
+
+## Fifth pass stopped by disk guard; VHDX compaction started (2027-01-01 05:37 UTC)
+
+Measured in run `ledgermesh-gemma-20270101-045146`:
+- `eor-review-corrections` finished agent execution in 102.9 s (269,492 input / 2,393 output tokens, 1 write, 1 verify) but again produced no reward file because the judge was unavailable.
+- `engineers-estimate-check` spent ~13 min in a BuildKit bake/environment build, then was recorded infra-failed at 05:29:16Z with a Docker compose error as host disk pressure returned.
+- The disk guard triggered at 05:37:34Z when C: free fell to **3.00 GB**; it terminated `eval/run.py` and the driver (`phase3 driver launcher exit rc=143`). No completed task result was lost; state remained 6 done / 22 infra / 1 pending. The Kaggle tunnel was still healthy at 05:28Z (`/v1/models` 200 in 1.29 s).
+
+Disk recovery:
+- Moved the remaining Chrome user profile (~9.3 GB) to `D:\Chrome-UserData` with a junction at the original path; D: free became ~43.4 GB. The Docker VHDX had grown to **276.88 GB**, absorbing the temporary host relief.
+- Pruned **25.04 GB** of BuildKit cache (`docker builder prune -af`); Docker still reported 31.06 GB active cache and 231.2 GB images, so host free stayed ~3 GB because deletes inside the VHDX do not shrink the host file.
+- Stopped the Docker reaper, stopped Docker Desktop, and ran `wsl --shutdown`. A `diskpart` compact script for `C:\Users\soumalyasaha\AppData\Local\Docker\wsl\disk\docker_data.vhdx` requires elevation; an elevated wrapper (`run_compact_docker.ps1` -> `compact_docker.log`) was launched and is waiting for/awaiting UAC approval at the time of this entry.
