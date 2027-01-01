@@ -959,3 +959,9 @@ Measured cleanup:
 - Stopped Docker/WSL and reran the elevated diskpart compact. It completed successfully at 08:41Z: `docker_data.vhdx` shrank **287.83 -> 221.99 GB** and C: free rose from ~4.55 to **70.34 GB**.
 - Restarted Docker Engine 29.8.0; 17 `plebench-task-*` images remained. Reset WSL `~/.docker/config.json` to `{}` after Docker rewrote the credential helper. Tunnel probe returned 200 in 1.16 s.
 - Restarted the more aggressive reaper (per-trial containers/images after 5 min; BuildKit cache older than 15 min) and the 4 GB disk guard. Reset launch counters and started the driver at **08:16:18Z** with **23 remaining tasks** (six DONE excluded). Run dir `ledgermesh-gemma-20270101-081734` appeared at 08:17:34Z; first task `eor-review-corrections` environment/serve containers were up by 08:18:45Z. C: free was ~68.4 GB after initial image/container creation.
+
+Seventh-pass measured progress by 09:32Z:
+- `eor-review-corrections` infra-failed at 08:41:55Z after 205.3 s (261,493 input / 2,125 output tokens, 1 write, 1 verify): judge unavailable/524 again.
+- `engineers-estimate-check` infra-failed at 09:26:08Z after 372.5 s (266,427 input / 11,484 output tokens, 19 writes, 1 verify): agent produced substantial output but the rubric judge did not return a reward.
+- `footing-settlement-verification` started at 09:26Z.
+- Disk high-water rose again as BuildKit cache filled: `docker_data.vhdx` 271.55 GB and C: free 19.82 GB at 09:32Z. The aggressive reaper removed 16.11 GB of older BuildKit cache after the heavy engineer build; Docker reported 36.75 GB cache (mostly active for the current build) and no per-trial images left behind. Freed guest blocks should be reused by later builds, but another offline trim/compact may still be needed after the pass.
