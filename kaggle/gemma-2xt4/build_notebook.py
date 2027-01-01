@@ -223,10 +223,58 @@ def _upstream_json(url, payload=None, timeout=180):
         return r.status, json.loads(r.read().decode("utf-8","replace"))
 
 class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     def log_message(self, fmt, *a): pass
     def _send(self, code, obj):
         b=json.dumps(obj).encode()
         self.send_response(code); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
+    def _send_chunk(self, data):
+        self.wfile.write(("%X\r\n" % len(data)).encode() + data + b"\r\n")
+        self.wfile.flush()
+    def _proxy(self, url, payload, timeout=600, process=None):
+        # Wait briefly for a normal response; if the upstream generation is
+        # long, send response headers early and keep the chunked body alive.
+        # This keeps edge proxies (Cloudflare 100 s origin-header timeout)
+        # from returning HTTP 524 while the model is still generating.
+        box = {}
+        done = threading.Event()
+        def work():
+            try:
+                box["result"] = _upstream_json(url, payload, timeout=timeout)
+            except Exception as e:
+                box["error"] = e
+            finally:
+                done.set()
+        threading.Thread(target=work, daemon=True).start()
+        if not done.wait(45):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.flush()
+            while not done.wait(8):
+                self._send_chunk(b" ")
+            if "error" in box:
+                out = {"error": str(box["error"])}
+            else:
+                try:
+                    st, out = box["result"]
+                    out = process(out) if process else out
+                except Exception as e:
+                    out = {"error": str(e)}
+            self._send_chunk(json.dumps(out).encode())
+            self.wfile.write(b"0\r\n\r\n"); self.wfile.flush()
+            self.close_connection = True
+            return
+        if "error" in box:
+            self._send(502, {"error": str(box["error"])}); return
+        try:
+            st, out = box["result"]
+            out = process(out) if process else out
+        except Exception as e:
+            self._send(502, {"error": str(e)}); return
+        self._send(st, out)
     def do_GET(self):
         try:
             st, body = _upstream_json(UPSTREAM_BASE + self.path, None, timeout=30)
@@ -243,31 +291,26 @@ class H(BaseHTTPRequestHandler):
         if self.path.rstrip('/').endswith('/chat/completions'):
             print('SHIM_REQ path=%s tools=%d msgs=%d' % (self.path, len(payload.get('tools') or []), len(payload.get('messages') or [])), flush=True)
             p2, had_tools = _inject_tools(payload)
-            try:
-                st, out = _upstream_json(UPSTREAM_BASE + self.path, p2, timeout=300)
-            except Exception as e:
-                self._send(502, {"error": str(e)}); return
-            if had_tools:
-                try:
-                    msg=(out.get('choices') or [{}])[0].get('message') or {}
-                    tc=_parse_tool_call(msg.get('content') or '')
-                    if tc:
-                        msg['tool_calls']=[tc]
-                        msg['content']=None
-                        out['choices'][0]['message']=msg
-                        out['choices'][0]['finish_reason']='tool_calls'
-                except Exception:
-                    pass
-            _ch = (out.get('choices') or [{}])[0]
-            _msg = _ch.get('message') or {}
-            _names = [(c.get('function') or {}).get('name') for c in (_msg.get('tool_calls') or [])]
-            print('SHIM_RES status=%s finish=%s tc=%s' % (st, _ch.get('finish_reason'), _names), flush=True)
-            self._send(st, out); return
-        try:
-            st, out = _upstream_json(UPSTREAM_BASE + self.path, payload, timeout=300)
-            self._send(st, out)
-        except Exception as e:
-            self._send(502, {"error": str(e)})
+            def _finish(out):
+                if had_tools:
+                    try:
+                        msg=(out.get('choices') or [{}])[0].get('message') or {}
+                        tc=_parse_tool_call(msg.get('content') or '')
+                        if tc:
+                            msg['tool_calls']=[tc]
+                            msg['content']=None
+                            out['choices'][0]['message']=msg
+                            out['choices'][0]['finish_reason']='tool_calls'
+                    except Exception:
+                        pass
+                _ch = (out.get('choices') or [{}])[0]
+                _msg = _ch.get('message') or {}
+                _names = [(c.get('function') or {}).get('name') for c in (_msg.get('tool_calls') or [])]
+                print('SHIM_RES finish=%s tc=%s' % (_ch.get('finish_reason'), _names), flush=True)
+                return out
+            self._proxy(UPSTREAM_BASE + self.path, p2, 900, _finish)
+            return
+        self._proxy(UPSTREAM_BASE + self.path, payload, 900)
 
 _srv = ThreadingHTTPServer(('0.0.0.0', PORT), H)
 threading.Thread(target=_srv.serve_forever, daemon=True).start()
