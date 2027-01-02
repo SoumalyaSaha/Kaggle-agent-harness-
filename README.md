@@ -11,49 +11,47 @@ LedgerMesh keeps a **ledger** of quantities and constraints, verifies it
 deterministically (no model in the loop), and refuses to finish while hard
 problems remain.
 
-## Status (measured, 2026-12-16)
+## Status (measured, 2027-01-02)
 
 | Piece | State |
 |---|---|
-| Repo skeleton (`submission.yaml`, `serve.py`, `harness.py`, `LICENSE`) | Done; `kit validate` passes |
-| Base agent loop (adapted from Google's `custom-openai` sample) | Done (see Attribution) |
-| Unit registry + conversion (`ledgermesh/units.py`) | Done, tested |
-| Cross-file identity graph (`ledgermesh/identity.py`) | Done, tested |
-| Hard-constraint register + done-gate (`ledgermesh/register.py`) | Done, tested |
-| Verifiers + dirty-bit cache (`ledgermesh/verifiers.py`), `verify_ledger` tool | Done, tested |
-| Spreadsheet formula audit (`ledgermesh/formulas.py`, via ledger `cells`) | Done, tested |
-| Proof-carrying assurance card (`ledgermesh/assurance.py`) | Done, tested |
-| Dev-set run producing `artifacts/` | **Not done — blocked** (no sponsored-model access; see HANDOFF.md) |
-| Model A/B on dev tasks | Blocked on credits (governor-capped rerun: 0.000 in 737 s / 282k input vs uncapped 2198 s / 741k — deliverable now written early, still incomplete; afford 3355 after rotation — see HANDOFF.md session 6) |
-| Gemma 2×T4 Kaggle tunnel | GGUF verified (16,795,999,232 B) and private-dataset upload in progress; notebook ready (`kaggle/gemma-2xt4/`) — push/tunnel pending upload (HANDOFF session 7) |
-| Geometry verifier, Work IR, CEGIS repair, metamorphic fuzz, governor, scheduler, bandit | Planned (see HANDOFF.md roadmap) |
-
-## Dev model (local only — GLM-5.2 via OpenRouter)
-
-Day-to-day dev/ablation runs use `z-ai/glm-5.2` on OpenRouter
-(OpenAI-compatible, `https://openrouter.ai/api/v1`). The key is read from
-the `OPENROUTER_API_KEY` environment variable only — never committed,
-never printed. `scripts/dev_check.sh` (WSL/Linux) builds a temporary
-dev entry declared on that model and runs `kit validate` + `kit check`
-against it; the committed `submission.yaml` keeps the sponsored model.
-Dev-entry outputs (including any `artifacts/`) are for iteration only
-and must never be submitted. See HANDOFF.md for the key-visibility
-blocker measured in this session's environment.
+| Submission entry (`submission.yaml`, `serve.py`, `harness.py`, `taskbridge.py`) | `kit validate` **PASS** on current HEAD (`ok: ledgermesh, google-cloud/claude-opus-5-5 (Claude Opus 5.5); egress none`) |
+| Unit/integration suite | **127 passed** (`python -m pytest -q`); `py_compile` OK for entry modules |
+| Verifier package (`ledgermesh/`: units, identity, register, verifiers, formulas, assurance, workir, repair, rating) | Complete, tested |
+| Archive deliverable guard + auto-pack | Complete (rejects text writes to `.zip/.xlsx/.docx/.pptx`, validates at finish, packs loose siblings); tested |
+| Verifier fuzz (`measurements/fuzz_verifier.json`) | 55/60 faults detected, recall **0.9167**; 0/40 clean flagged, FP **0.000**, precision **1.0**; only miss family `duplicate_cross_group` 0/5 |
+| Dirty-bit cache (`measurements/dirty_bit.json`) | 0 mismatches; wall cut **52.69%**; recompute cuts **96.67%** groups / **96.42%** constraint rows |
+| Gate/salvage ablation | Done-gate on blocks **3/4** states vs off **0/4**; salvage recovers **4/5** samples (all 3 truncated JSON cases) |
+| Local Gemma Phase 3 dev run (`dev29_state/p3_v1/state.json`) | **15/29 DONE, all rewards 0.000**; 13 `infra_failed`; 1 pending; no 29-task mean |
+| `artifacts/` | **Not exported — blocked.** `kit artifacts` refuses: `no artifacts/ folder: 0 of 29 dev tasks usable, 29 missing` |
+| `kit check` | `[PASS] submission.yaml`; `[FAIL] model: not set: MODEL_PROXY_URL, MODEL_PROXY_KEY`; **not ready** |
 
 `artifacts/` is intentionally absent: per the competition rules it must be
-exported by `eval/run.py` from this harness on the declared model, never
-hand-made. Until that run happens the entry scores 0 on the dev set and
-`kit check` cannot report `ready to submit`.
+exported by official `eval/run.py` on the declared Google-sponsored model,
+never hand-created or edited. No sponsored-model credentials/proxy are
+configured in this environment, so the entry is **not ready to submit**
+and scores 0 on the dev set until that official run is completed. Local
+Gemma outputs (including any local artifacts) are development evidence
+only and must never be submitted. See `HANDOFF.md` for the full measured
+history and exact blocker state.
 
 ## Model
 
-`submission.yaml` declares `google-cloud/claude-opus-5-5` as a **placeholder**
-(the strongest sponsored model for this OpenAI-compatible harness; same
-choice as the `plan-verify` sample). It has not been A/B-measured on the dev
-set. The harness reads `MODEL_BASE_URL` / `MODEL_API_KEY` / `MODEL_NAME`
-from the environment (set by the evaluator), so switching models needs no
-code change — but `artifacts/` must be regenerated with eval/run.py after
-any switch, and `model_api` must match the model that produced them.
+`submission.yaml` declares `google-cloud/claude-opus-5-5` — a
+Google-sponsored model chosen as the strongest option for this
+OpenAI-compatible harness. It is a declared choice, **not** an
+A/B-measured local winner: no sponsored-model access was available in the
+build environment. The harness reads `MODEL_BASE_URL` / `MODEL_API_KEY` /
+`MODEL_NAME` from the evaluator-set environment, so switching models
+needs no code change; `artifacts/` must be regenerated with official
+`eval/run.py` if `model_api` changes.
+
+Local-only development used Gemma 4 26B A4B Q4 GGUF on Kaggle 2xT4 via a
+local tunnel. Measured kernel v30 gates: 2x T4, GGUF 16,795,999,232 B,
+`GPU_RESIDENCY_OK total_used_MiB=17772`, `LOCAL_INFERENCE_OK` 32 tokens in
+1.06 s (30.08 tok/s), calculator tool-call gate status 200. Accelerator
+work is frozen and not submission-critical; kernel v32 (early-header shim)
+remains queued behind v30.
 
 ## How the verification layer works
 
@@ -99,32 +97,37 @@ network):
 ## Layout
 
 ```
-submission.yaml     model declaration (placeholder), install + serve commands
+submission.yaml     model declaration, install + serve commands
 serve.py            entry point: taskbridge.run(harness.solve)
-harness.py          agent loop (custom-openai base) + verify_ledger + done-gate
+harness.py          agent loop (custom-openai base) + verify_ledger + done-gate + archive guard
 taskbridge.py       serve protocol (upstream sample, unchanged)
-ledgermesh/         units.py, identity.py, register.py, verifiers.py (stdlib only)
-tests/              unittest suites for the four modules (48 tests)
+ledgermesh/         units.py, identity.py, register.py, verifiers.py, formulas.py,
+                    assurance.py, workir.py, repair.py, rating.py (stdlib only)
+tests/              pytest/unittest suites (127 tests)
+scripts/            offline measurement and dev scripts
+measurements/       recorded fuzz and dirty-bit measurement JSON
+figures/            writeup figures generated from measured data
 requirements.txt    openai + websockets (upstream pins)
 LICENSE             Apache-2.0
+WRITEUP.md          measured-only writeup and explicit blockers
 HANDOFF.md          exact status, measured numbers, blockers, next steps
 ```
 
 ## Run the tests (no model, no Docker needed)
 
 ```bash
-python -m unittest discover -s tests -v
+python -m pytest -q
 ```
 
-## Run the kit (needs Docker + a model proxy; see HANDOFF.md blockers)
+## Run the kit (Linux/WSL2; needs Docker + model proxy for `check`/`run`)
 
-On Linux/WSL2 (the kit uses POSIX `fcntl`; it does not run on native
-Windows):
+The kit uses POSIX `fcntl`; it does not run on native Windows.
 
 ```bash
-uv run python -m kit validate <entry>          # submission.yaml only
-uv run python -m kit check <entry>             # full local checks
-uv run python eval/run.py <entry>              # dev set -> artifacts/
+uv run python -m kit validate <entry>          # submission.yaml only (PASSes)
+uv run python -m kit artifacts <entry>         # REFUSED while artifacts/ is absent
+uv run python -m kit check <entry>             # fails at model env without MODEL_PROXY_URL/KEY
+uv run python eval/run.py <entry>              # official dev set -> artifacts/ (declared model required)
 ```
 
 ## Fair play
@@ -132,8 +135,8 @@ uv run python eval/run.py <entry>              # dev set -> artifacts/
 No task answers are hard-coded and no task detection/branching exists:
 the ledger schema and verifiers are generic engineering machinery.
 The harness never reads `artifacts/`, dev-set graders, or reference
-files at build or run time. `artifacts/` will be produced only by
-`eval/run.py` (see HANDOFF.md).
+files at build or run time. `artifacts/` will be produced only by the
+official `eval/run.py` on the declared model.
 
 ## Attribution
 

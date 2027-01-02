@@ -15,8 +15,13 @@
 
 """Renders the writeup figures from measured data.
 
+Inputs:
+  measurements/fuzz_verifier.json  (scripts/fuzz_verifier.py)
+  measurements/dirty_bit.json      (scripts/measure_dirty_bit.py)
+  figures/fig1_runtime.png         (measured kernel v30 gates)
+
 Usage:
-  python3 scripts/make_figures.py [--out figures]
+  python3 scripts/make_figures.py [--out figures] [--measurements measurements]
 """
 
 from __future__ import annotations
@@ -24,32 +29,31 @@ from __future__ import annotations
 import argparse
 import json
 import pathlib
-import sys
 
 import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-# fig1: runtime gates measured on Kaggle 2xT4 (kernel v17).
-GPU_MIB = {"GPU 0": 8747, "GPU 1": 8389}
+# fig1: runtime gates measured on Kaggle 2xT4 (kernel v30, 32k context).
 TOTAL_USED_MIB = 17772
-TOK_PER_SEC = 29.76
+TOK_PER_SEC = 30.08
+KERNEL_GATE = "Kernel v30: 2xT4, -c 32768, GGUF 16,795,999,232 B"
 
 
 def fig_runtime(out: pathlib.Path) -> pathlib.Path:
   fig, ax = plt.subplots(figsize=(6.4, 3.4))
-  names = list(GPU_MIB)
-  vals = [GPU_MIB[n] for n in names]
-  bars = ax.bar(names, vals, color=["#5b8ff9", "#61ddaa"])
+  bars = ax.bar(["2xT4 total"], [TOTAL_USED_MIB], color="#5b8ff9")
+  for b, v in zip(bars, [TOTAL_USED_MIB]):
+    ax.text(b.get_x() + b.get_width() / 2, v + 250, f"{v} MiB",
+            ha="center", fontsize=10)
   ax.set_ylabel("GPU memory used (MiB)")
   ax.set_title(
-      f"Gemma 4 26B A4B Q4 on 2xT4: {TOTAL_USED_MIB} MiB total, "
-      f"{TOK_PER_SEC:.2f} tok/s at 32k context")
-  for b, v in zip(bars, vals):
-    ax.text(b.get_x() + b.get_width() / 2, v + 150, f"{v} MiB",
-            ha="center", fontsize=9)
-  ax.set_ylim(0, max(vals) * 1.18)
+      f"Gemma 4 26B A4B Q4 on 2xT4: {TOTAL_USED_MIB} MiB, "
+      f"{TOK_PER_SEC:.2f} tok/s (32 tokens / 1.06 s)", fontsize=10)
+  ax.set_ylim(0, TOTAL_USED_MIB * 1.18)
+  ax.text(0.5, -0.18, KERNEL_GATE, ha="center", transform=ax.transAxes,
+          fontsize=8, color="#555555")
   p = out / "fig1_runtime.png"
   fig.tight_layout()
   fig.savefig(p, dpi=160)
@@ -57,32 +61,25 @@ def fig_runtime(out: pathlib.Path) -> pathlib.Path:
   return p
 
 
-# fig2: verifier mutation detection from scripts/measure_verifier.py output.
-DETECTED = {
-    "value disagreement": True,
-    "unit dimension mismatch": True,
-    "constraint violation": True,
-    "load over limit": True,
-    "bad threshold unit": True,
-    "missing entity": True,
-    "duplicate locator (cross-entity)": False,
-}
-
-
-def fig_verifier(out: pathlib.Path) -> pathlib.Path:
-  names = list(DETECTED)
-  hit = [DETECTED[n] for n in names]
-  fig, ax = plt.subplots(figsize=(6.4, 3.6))
-  colors = ["#2ca02c" if h else "#d62728" for h in hit]
-  ax.barh(names, [1] * len(names), color=colors)
-  for i, (n, h) in enumerate(zip(names, hit)):
-    ax.text(0.5, i, "detected" if h else "missed", va="center",
-            ha="center", color="white", fontweight="bold", fontsize=9)
-  ax.set_xlim(0, 1)
-  ax.set_xticks([])
+def fig_verifier(out: pathlib.Path, meas: pathlib.Path) -> pathlib.Path:
+  data = json.loads((meas / "fuzz_verifier.json").read_text(encoding="utf-8"))
+  fam = data["recall_by_family"]
+  names = list(fam)
+  ratios = [fam[n]["detected"] / fam[n]["n"] for n in names]
+  labels = [f"{n} ({fam[n]['detected']}/{fam[n]['n']})" for n in names]
+  colors = ["#2ca02c" if r == 1.0 else ("#d62728" if r == 0.0 else "#ff7f0e")
+            for r in ratios]
+  fig, ax = plt.subplots(figsize=(6.6, 4.4))
+  ax.barh(labels, ratios, color=colors)
+  ax.set_xlim(0, 1.05)
+  ax.set_xlabel("detected / injected")
   ax.set_title(
-      "LedgerMesh verifier on single-defect mutations: 6/7 detected, "
-      "0/4 false positives on clean ledgers")
+      f"Salted verifier fuzz: {data['faults_detected']}/{data['faults']} faults "
+      f"detected (recall {data['recall']:.4f}), "
+      f"{data['clean_flagged']}/{data['clean_cases']} clean flagged "
+      f"(FP {data['false_positive_rate']:.3f})", fontsize=9)
+  for i, r in enumerate(ratios):
+    ax.text(min(r + 0.02, 1.0), i, f"{r:.2f}", va="center", fontsize=7)
   p = out / "fig2_verifier.png"
   fig.tight_layout()
   fig.savefig(p, dpi=160)
@@ -90,41 +87,24 @@ def fig_verifier(out: pathlib.Path) -> pathlib.Path:
   return p
 
 
-# fig3: cost vs outcome from the dev-set runs (results.json per run).
-def _run_points(runs: list[pathlib.Path]) -> list[dict]:
-  pts = []
-  for r in runs:
-    f = r / "results.json"
-    if not f.exists():
-      continue
-    d = json.loads(f.read_text(encoding="utf-8"))
-    for t in d.get("tasks", []):
-      pts.append({
-          "run": r.name,
-          "task": t["id"],
-          "score": t.get("score") or 0.0,
-          "sec": t.get("seconds") or 0,
-          "tin": (t.get("tokens") or {}).get("input", 0),
-          "tout": (t.get("tokens") or {}).get("output", 0),
-      })
-  return pts
-
-
-def fig_cost(out: pathlib.Path, runs: list[pathlib.Path]) -> pathlib.Path:
-  pts = _run_points(runs)
-  fig, ax = plt.subplots(figsize=(6.4, 3.6))
-  if pts:
-    xs = [p["tin"] + p["tout"] for p in pts]
-    ys = [p["sec"] for p in pts]
-    ax.scatter(xs, ys, s=28, color="#5b8ff9")
-    for p in pts:
-      ax.annotate(p["task"][:18], (p["tin"] + p["tout"], p["sec"]),
-                  fontsize=6, alpha=0.7)
-    ax.set_xlabel("tokens (input + output)")
-    ax.set_ylabel("wall seconds")
+def fig_dirty_bit(out: pathlib.Path, meas: pathlib.Path) -> pathlib.Path:
+  d = json.loads((meas / "dirty_bit.json").read_text(encoding="utf-8"))
+  names = ["wall time", "group recompute", "constraint rows"]
+  cuts = [d["wall_time_cut_pct"], d["group_recompute_cut_pct"],
+          d["constraint_recompute_cut_pct"]]
+  fig, ax = plt.subplots(figsize=(6.4, 3.4))
+  bars = ax.bar(names, cuts, color=["#5b8ff9", "#61ddaa", "#ff9c6e"])
+  for b, v in zip(bars, cuts):
+    ax.text(b.get_x() + b.get_width() / 2, v + 1.5, f"{v:.2f}%",
+            ha="center", fontsize=9)
+  ax.set_ylim(0, 112)
+  ax.set_ylabel("reduction vs full recompute (%)")
   ax.set_title(
-      f"Dev-set cost per task ({len(pts)} runs; every score measured 0.000)")
-  p = out / "fig3_cost.png"
+      f"Dirty-bit cache: {d['report_mismatches']} report mismatches over "
+      f"{d['steps']} steps x {d['repeats']} repeats "
+      f"({d['full_wall_sec']:.2f} s -> {d['cached_wall_sec']:.2f} s)",
+      fontsize=9)
+  p = out / "fig3_dirty_bit.png"
   fig.tight_layout()
   fig.savefig(p, dpi=160)
   plt.close(fig)
@@ -134,13 +114,12 @@ def fig_cost(out: pathlib.Path, runs: list[pathlib.Path]) -> pathlib.Path:
 def main() -> int:
   ap = argparse.ArgumentParser()
   ap.add_argument("--out", default="figures")
-  ap.add_argument("--runs", nargs="*", default=[])
+  ap.add_argument("--measurements", default="measurements")
   a = ap.parse_args()
   out = pathlib.Path(a.out)
+  meas = pathlib.Path(a.measurements)
   out.mkdir(parents=True, exist_ok=True)
-  made = [fig_runtime(out), fig_verifier(out)]
-  if a.runs:
-    made.append(fig_cost(out, [pathlib.Path(r) for r in a.runs]))
+  made = [fig_runtime(out), fig_verifier(out, meas), fig_dirty_bit(out, meas)]
   for p in made:
     print(p)
   return 0
